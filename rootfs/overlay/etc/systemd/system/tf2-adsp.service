@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Start the audio DSP once its firmware is on the mounted root filesystem
+Documentation=file:/usr/local/sbin/tf2-adsp
+After=local-fs.target
+# only with a DT that runs audio on the ADSP (the LTS board DT's AudioReach edge; the 6.1 DT has no ADSP)
+ConditionPathExists=/sys/firmware/devicetree/base/soc@0/remoteproc@a400000/glink-edge/gpr
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/tf2-adsp
+
+[Install]
+WantedBy=multi-user.target

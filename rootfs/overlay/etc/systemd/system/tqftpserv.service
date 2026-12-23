@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Replaces the tqftpserv package's unit, which requires qrtr-ns.service (the kernel's QRTR has its own
+# name service).
+[Unit]
+Description=QRTR TFTP server: the modem's firmware files (wlanmdsp.mbn) next to modem.mdt
+Documentation=file:/usr/share/doc/tqftpserv/copyright
+# only with the modem's rmtfs buffer, as rmtfs.service (a kernel without the modem has no QRTR peer)
+ConditionPathExists=/sys/class/rmtfs/qcom_rmtfs_mem1
+
+[Service]
+# stdbuf: log the modem's requests as they come
+ExecStart=/usr/bin/stdbuf -oL -eL /usr/bin/tqftpserv
+Restart=always
+RestartSec=1
+DevicePolicy=closed
+ProtectSystem=strict
+ProtectHome=yes
+# /readwrite/ files of the modem go to /tmp/tqftpserv, private to this service
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

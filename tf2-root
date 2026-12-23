@@ -1,0 +1,52 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# tf2-root: the disk rootfs on the userdata partition (runs in the initramfs, busybox sh).
+#   tf2-root find         prints the userdata device when it holds the rootfs (ext4 labelled tf2root);
+#                         otherwise prints why not. Exit 0 found, 1 not a rootfs, 3 no userdata partition,
+#                         4 the lookup is ambiguous or broken.
+#   tf2-root rescue-once  creates /.tf2-rescue-once on the rootfs so the next boot stays in rescue.
+#                         Exit 0 set, 2 no rootfs installed (and only then), 1 failed.
+#   tf2-root check DEV    whether DEV is ext4 labelled tf2root. Exit 0 yes, 1 no (reason printed).
+# The partition is looked up by exact PARTNAME only, like flash-lan.sh; a partition that is not
+# ext4 labelled tf2root (e.g. Android data, also ext4) is never mounted.
+LABEL=tf2root
+MNT=/mnt/tf2root
+
+find_root() {
+  m=$(grep -lx PARTNAME=userdata /sys/class/block/*/uevent 2>/dev/null)
+  n=$(echo "$m" | grep -c .)
+  [ "$n" = 0 ] && { echo "no partition named userdata"; return 3; }
+  [ "$n" = 1 ] || { echo "PARTNAME=userdata matches $n partitions: $(echo $m)"; return 4; }
+  d=/dev/$(basename "$(dirname "$m")")
+  [ -b "$d" ] || { echo "$d is not a block device"; return 4; }
+  why=$(check_dev "$d") || { echo "userdata $why"; return 1; }
+  echo "$d"
+}
+
+# ext4 superblock at 1024: s_magic at +0x38 (53 ef), s_volume_name[16] at +0x78
+check_dev() {
+  magic=$(hexdump -s 1080 -n 2 -e '2/1 "%02x"' "$1" 2>/dev/null)
+  [ "$magic" = 53ef ] || { echo "($1) is not ext4"; return 1; }
+  lab=$(dd if="$1" bs=1 skip=1144 count=16 2>/dev/null | tr -d '\000')
+  [ "$lab" = "$LABEL" ] || { echo "($1) is ext4 labelled '$lab', not $LABEL: no rootfs installed"; return 1; }
+}
+
+case "$1" in
+find)
+  find_root ;;
+check)
+  check_dev "$2" ;;
+rescue-once)
+  d=$(find_root); rc=$?
+  case $rc in 0) ;; 1|3) echo "no rootfs: $d"; exit 2 ;; *) echo "$d"; exit 1 ;; esac
+  grep -q "^$d " /proc/mounts && { echo "$d is already mounted"; exit 1; }
+  mkdir -p $MNT
+  mount -t ext4 -o rw "$d" $MNT || { echo "mount $d failed"; exit 1; }
+  touch $MNT/.tf2-rescue-once; rc=$?
+  sync
+  umount $MNT || rc=1
+  [ $rc = 0 ] && echo "rescue-once set on $d" || echo "could not set rescue-once on $d"
+  exit $rc ;;
+*)
+  echo "usage: tf2-root find|check DEV|rescue-once" >&2; exit 64 ;;
+esac

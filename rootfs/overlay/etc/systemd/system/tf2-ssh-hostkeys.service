@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Generate SSH host keys on the first boot
+DefaultDependencies=no
+ConditionFileNotEmpty=|!/etc/ssh/ssh_host_ed25519_key
+ConditionFileNotEmpty=|!/etc/ssh/ssh_host_ed25519_key.pub
+ConditionFileNotEmpty=|!/etc/ssh/ssh_host_ecdsa_key
+ConditionFileNotEmpty=|!/etc/ssh/ssh_host_ecdsa_key.pub
+After=local-fs.target systemd-remount-fs.service
+Before=sysinit.target ssh.socket ssh.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tf2-ssh-hostkeys
+
+[Install]
+WantedBy=sysinit.target

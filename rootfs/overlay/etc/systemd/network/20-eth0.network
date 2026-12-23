@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# onboard AX88772E (cdc_ncm) behind the USB2514 hub; exists only while the micro-USB cable is out
+[Match]
+Name=eth0
+
+[Network]
+DHCP=yes
+
+# the client id busybox udhcpc sends in rescue (01:<MAC>), so both get the same lease
+[DHCPv4]
+ClientIdentifier=mac

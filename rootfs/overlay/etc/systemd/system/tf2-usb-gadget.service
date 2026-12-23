@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Toss Front 2 USB NCM gadget
+Documentation=file:/usr/local/sbin/tf2-usb-gadget
+After=sys-kernel-config.mount
+Wants=sys-kernel-config.mount
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tf2-usb-gadget
+
+[Install]
+WantedBy=multi-user.target

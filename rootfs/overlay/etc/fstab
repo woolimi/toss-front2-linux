@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# The initramfs mounts this filesystem (PARTNAME=userdata) and switches to it; systemd remounts
+# it with these options and grows it to the partition size on every boot (a no-op once grown).
+LABEL=tf2root  /  ext4  defaults,noatime,errors=remount-ro,x-systemd.growfs  0  1
+# 5 GiB for user data on the partition named super; the system boots without it
+LABEL=tf2data  /data  ext4  defaults,noatime,nofail,x-systemd.device-timeout=10s  0  2

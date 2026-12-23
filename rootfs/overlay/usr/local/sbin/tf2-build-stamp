@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Write the kernel build stamp (tf2.build=<stamp> on the kernel command line) to /run/tf2-build-stamp,
+# which /etc/build-stamp points to, as in the initramfs.
+sed -n 's/.*tf2\.build=\([^ ]*\).*/\1/p' /proc/cmdline > /run/tf2-build-stamp

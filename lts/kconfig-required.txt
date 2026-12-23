@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Kernel options of the mainline LTS build (build.sh lts) on top of ../kconfig-required.txt, which
+# both kernels must meet; an option listed in both is checked against its value here. Same format and check (kconfig-req.py). y means built in: the rootfs has no
+# modules, so a driver left at m (arm64 defconfig) never loads.
+#
+# Boot path: what UFS, USB, cpufreq, idle, TSENS and the watchdog need on the SM6115 base
+CONFIG_PINCTRL_SM6115=y                # TLMM (khaje's matches qcom,sm6115-tlmm)
+CONFIG_SM_GCC_6115=y                   # GCC
+CONFIG_QCOM_SMD_RPM=y                  # RPM requests (rpm-requests)
+CONFIG_RPMSG_QCOM_GLINK_RPM=y          # RPM transport
+CONFIG_QCOM_APCS_IPC=y                 # RPM/SMP2P doorbells (apcs_glb)
+CONFIG_QCOM_CLK_SMD_RPM=y              # rpmcc: XO for UFS, USB, cpufreq
+CONFIG_QCOM_RPMPD=y                    # CX/MX power domains
+CONFIG_INTERCONNECT_QCOM_SM6115=y      # NoCs (stock drives khaje's with the bengal driver); USB and SCM wait for it
+CONFIG_QCOM_SCM=y                      # firmware calls
+CONFIG_QCOM_SMEM=y                     # shared memory
+CONFIG_HWSPINLOCK_QCOM=y               # SMEM lock (tcsr_mutex)
+CONFIG_SPMI_MSM_PMIC_ARB=y             # PMIC arbiter
+CONFIG_PHY_QCOM_QMP_UFS=y              # UFS PHY (SM8150 tables)
+CONFIG_SCSI_UFS_QCOM=y                 # UFS host
+CONFIG_SCSI_UFS_CRYPTO=n               # no ICE: the board DTS gives the host no ICE clock
+CONFIG_PHY_QCOM_USB_SNPS_FEMTO_V2=y    # USB HS PHY
+CONFIG_USB_DWC3_QCOM=y                 # dwc3 glue (qcom,dwc3, extcon role switch)
+CONFIG_EXTCON_USB_GPIO=y               # cable detect on gpio89
+CONFIG_FB_SIMPLE=y                     # boot log on the splash framebuffer
+CONFIG_DRM_SIMPLEDRM=n                 # leaves simple-framebuffer to FB_SIMPLE, as on 6.1
+CONFIG_FRAMEBUFFER_CONSOLE=y           # fbcon
+CONFIG_IO_STRICT_DEVMEM=n              # tf2-reboot, tf2-wdt-release write the watchdog qcom-wdt owns
+CONFIG_THERMAL_WRITABLE_TRIPS=n        # gone in 6.18: thermal_of trips are always root-writable (THERMAL_TRIP_FLAG_RW_TEMP)
+#
+# Peripheral drivers: built in now. Display, backlight, touch, LEDs and the GPU are on in the board DTS; the
+# others probe once their DT nodes are switched on.
+# display (on): khaje's display clock controller and DSI PHY are SM6375's, the DPU is SM6115's
+CONFIG_SM_GCC_6375=y                   # SM_DISPCC_6375 depends on it (the SM6375 GCC itself binds nothing)
+CONFIG_SM_DISPCC_6375=y                # display clock controller (stock qcom,khaje-dispcc = SM6375 layout)
+CONFIG_DRM=y                           # DRM core (DRM_MSM cannot be y below it)
+CONFIG_QCOM_LLCC=n                     # no LLCC on SM6115; at m it would hold DRM_MSM at m
+CONFIG_QCOM_OCMEM=n                    # no OCMEM on SM6115; same
+CONFIG_DRM_MSM=y                       # DPU, DSI, Adreno
+CONFIG_DRM_MSM_MDSS=y                  # MDSS
+CONFIG_DRM_MSM_DPU=y                   # DPU (qcom,sm6115-dpu)
+CONFIG_DRM_MSM_DSI=y                   # DSI host
+CONFIG_DRM_MSM_DSI_7NM_PHY=y           # DSI PHY (qcom,sm6375-dsi-phy-7nm; stock qcom,dsi-phy-v4.1)
+CONFIG_DRM_PANEL_KD070D76=y            # panel (patch/apply-panel-kd070d76.py)
+CONFIG_DRM_FBDEV_EMULATION=y           # fbcon moves from the splash framebuffer to the DRM framebuffer
+CONFIG_BACKLIGHT_CLASS_DEVICE=y        # backlight core
+CONFIG_BACKLIGHT_PWM=y                 # panel backlight on a PM6125 LPG channel
+CONFIG_LEDS_CLASS_MULTICOLOR=y         # at m it holds LEDS_QCOM_LPG at m
+CONFIG_QCOM_PBS=y                      # same (PMIC PBS, which the LPG uses only for PPG patterns)
+CONFIG_QCOM_GPI_DMA=y                  # GPI DMA of QUP SE2 (touch I2C), needed at boot when the SE is in GPI mode
+CONFIG_LEDS_QCOM_LPG=y                 # PM6125 LPG PWM (patch/apply-lpg-pm6125.py)
+# status LEDs (gpio-leds, default triggers in the board DTS)
+CONFIG_LEDS_TRIGGER_HEARTBEAT=y        # green
+CONFIG_LEDS_TRIGGER_PANIC=y            # red
+# GPU (on): Adreno 610 on khaje's clock controller; firmware from the rootfs, the Ubuntu package's zstd files
+CONFIG_SM_GPUCC_KHAJE=y                # GPU clock controller (patch/apply-gpucc-khaje.py)
+CONFIG_FW_LOADER_COMPRESS=y            # a630_sqe.fw.zst of linux-firmware-qualcomm-graphics
+CONFIG_FW_LOADER_COMPRESS_ZSTD=y       # same
+CONFIG_PM_DEVFREQ=y                    # GPU frequency scaling
+CONFIG_DEVFREQ_GOV_SIMPLE_ONDEMAND=y   # msm's devfreq governor
+CONFIG_DEVFREQ_THERMAL=y               # the GPU as the cooling device of the gpu thermal zone
+# touch
+CONFIG_QCOM_GENI_SE=y                  # QUP serial engines
+CONFIG_I2C_QCOM_GENI=y                 # touch, PM8008, AW95016 on QUP I2C
+CONFIG_TOUCHSCREEN_ILITEK=y            # ilitek_ts_i2c, ILI2130
+# Bluetooth and Wi-Fi (on; WCN3988; Bluetooth firmware from the rootfs, Wi-Fi firmware hosted by the modem)
+CONFIG_SERIAL_QCOM_GENI=y              # Bluetooth UART (QUP SE3), SP and RS-232 UARTs (SE0, SE1, SE5)
+CONFIG_SERIAL_DEV_BUS=y                # serdev for hci_qca
+CONFIG_RFKILL=y                        # Bluetooth and Wi-Fi radio switch (at m, BT and CFG80211 stay m)
+CONFIG_BT=y                            # Bluetooth core
+CONFIG_BT_BREDR=y                      # BR/EDR (classic) scan and connections
+CONFIG_BT_LE=y                         # LE scan and connections
+CONFIG_BT_RFCOMM=y                     # RFCOMM: serial port and audio gateway profiles of BlueZ
+CONFIG_BT_HIDP=y                       # HID over BR/EDR: keyboards and mice (at m it never loads)
+CONFIG_POWER_SEQUENCING=y              # at m it holds BT_HCIUART at m
+CONFIG_BT_HCIUART=y                    # HCI UART
+CONFIG_BT_HCIUART_SERDEV=y             # serdev binding
+CONFIG_BT_HCIUART_QCA=y                # hci_qca (qcom,wcn3988-bt; patch/apply-hci-qca.py)
+CONFIG_BT_QCA=y                        # btqca: rampatch and NVM download
+CONFIG_CFG80211=y                      # Wi-Fi core
+CONFIG_MAC80211=y                      # Wi-Fi core
+CONFIG_ATH10K=y                        # ath10k
+CONFIG_ATH10K_SNOC=y                   # ath10k_snoc (qcom,wcn3990-wifi)
+# iwd's kernel crypto (its check_crypto() refuses to start without them): AF_ALG hashes and ciphers,
+# HMAC(MD5), DES and MD4 for older handshakes and EAP, the keyring's DH and PKCS#8 for enterprise
+CONFIG_CRYPTO_USER_API_HASH=y          # AF_ALG hash: HMAC-SHA1/SHA256, CMAC-AES
+CONFIG_CRYPTO_USER_API_SKCIPHER=y      # AF_ALG skcipher: AES and DES key wrap
+CONFIG_CRYPTO_MD5=y                    # HMAC(MD5) (at m iwd does not start)
+CONFIG_CRYPTO_DES=y                    # DES/3DES (at m iwd does not start)
+CONFIG_CRYPTO_MD4=y                    # EAP-MSCHAPv2 (PEAP, TTLS); iwd skips that method without it
+CONFIG_KEY_DH_OPERATIONS=y             # keyctl DH
+CONFIG_PKCS8_PRIVATE_KEY_PARSER=y      # private keys in the keyring
+# remote processors (Wi-Fi runs on the modem, audio on the ADSP; rmtfs and tqftpserv in the rootfs)
+CONFIG_QCOM_Q6V5_PAS=y                 # mpss (qcom,sm6115-mpss-pas), adsp (qcom,khaje-adsp-pas)
+CONFIG_QCOM_SYSMON=y                   # remoteproc shutdown notifications
+CONFIG_RPMSG_QCOM_GLINK_SMEM=y         # GLINK to the DSPs
+CONFIG_QRTR=y                          # IPC router
+CONFIG_QRTR_SMD=y                      # IPC router over GLINK
+CONFIG_QCOM_PD_MAPPER=y                # protection domains (qcom,khaje: patch/apply-pd-mapper-khaje.py)
+CONFIG_QCOM_RMTFS_MEM=y                # modem file system buffer
+# audio (on): AudioReach on the ADSP (GPR, q6apm, q6prm), LPASS macros, SoundWire, WCD9370, the speaker
+# amplifier's enable line
+CONFIG_SOUND=y                         # sound core
+CONFIG_SND=y                           # ALSA
+CONFIG_SND_SOC=y                       # ASoC
+CONFIG_SND_SOC_QCOM=y                  # Qualcomm ASoC
+CONFIG_SND_SOC_SC8280XP=y              # AudioReach machine driver (qcom,khaje-sndcard: patch/apply-audio-khaje.py)
+CONFIG_SND_SOC_SM8250=n                # the APR machine driver of bengal boards (qcom,qrb4210-rb2-sndcard)
+CONFIG_QCOM_APR=y                      # GPR transport (qcom,gpr)
+CONFIG_SND_SOC_QDSP6=y                 # Q6 DSP audio
+CONFIG_SND_SOC_QDSP6_APM=y             # q6apm: graphs from the topology
+CONFIG_SND_SOC_QDSP6_PRM=y             # q6prm: LPASS clocks and votes
+CONFIG_SND_SOC_TOPOLOGY=y              # topology loader (qcom/khaje/Toss-Front2-tplg.bin)
+CONFIG_PINCTRL_LPASS_LPI=y             # LPASS LPI pinctrl core
+CONFIG_PINCTRL_SM6115_LPASS_LPI=y      # LPASS LPI pins
+CONFIG_SOUNDWIRE=y                     # SoundWire core
+CONFIG_SOUNDWIRE_QCOM=y                # SoundWire masters
+CONFIG_SM_LPASSCC_6115=y               # SoundWire masters' clock-gating control (swr_audio_cgcr resets)
+CONFIG_SND_SOC_LPASS_RX_MACRO=y        # RX macro (qcom,sm6115-lpass-rx-macro: patch/apply-audio-khaje.py)
+CONFIG_SND_SOC_LPASS_TX_MACRO=y        # TX macro
+CONFIG_SND_SOC_LPASS_VA_MACRO=y        # VA macro
+CONFIG_SND_SOC_WCD937X_SDW=y           # WCD9370 codec
+CONFIG_SND_SOC_AW8738=y                # speaker amplifier, one-wire pulse mode on gpio107
+CONFIG_SND_USB_AUDIO=y                 # USB audio class: microphones, speakers, headsets on the internal hub
+# PMIC and cameras (front camera 0 on): GC05A2 on CCI, CSIPHY 0, CSID and TFE 0 (patch/apply-camera-khaje.py)
+CONFIG_QCOM_SPMI_ADC5=y                # PM6125 ADC
+CONFIG_QCOM_SPMI_TEMP_ALARM=y          # PM6125 die temperature, PM8008 temperature alarm
+CONFIG_MFD_QCOM_PM8008=y               # camera PMIC
+CONFIG_REGULATOR_QCOM_PM8008=y         # camera PMIC LDOs
+CONFIG_I2C_GPIO=y                      # bit-banged bus of the CAM_CUSTOM1 expander (gpio83/84)
+CONFIG_GPIO_AW95016=y                  # AW95016 expanders: sensor STANDBY and CAM_CUSTOM1 lines
+CONFIG_I2C_QCOM_CCI=y                  # CCI: sensor and STANDBY expander control
+CONFIG_MEDIA_SUPPORT=y                 # media core
+CONFIG_VIDEO_DEV=y                     # V4L2
+CONFIG_MEDIA_CONTROLLER=y              # media graph (media-ctl)
+CONFIG_VIDEO_V4L2_SUBDEV_API=y         # subdev nodes for the pipeline formats
+CONFIG_VIDEO_QCOM_CAMSS=y              # CSIPHY, CSID, TFE (qcom,sm6115-camss)
+CONFIG_VIDEO_QCOM_CAMSS_OPE=y          # offline ISP: raw Bayer to YUV (patch/apply-ope-khaje.py)
+CONFIG_DYNAMIC_DEBUG_CORE=y            # the offline ISP driver's debug messages, switchable at run time
+CONFIG_VIDEO_GC05A2=y                  # GC05A2 sensors
+# Board peripherals: keys, control lines, UARTs
+CONFIG_KEYBOARD_GPIO=y                 # SP alarm and buzz lines (gpio-keys)
+CONFIG_POWER_RESET_QCOM_PON=y          # PM6125 PON, the parent of the power key and RESIN
+CONFIG_INPUT_PM8941_PWRKEY=y           # PM6125 power key and RESIN
+CONFIG_GPIO_CDEV=y                     # named lines for libgpiod (gpioinfo, gpioset)
+# VPNs in user space (WireGuard and others): a TUN interface, and rules that keep their routes in a table of their own
+CONFIG_TUN=y                           # tun/tap interfaces
+CONFIG_IP_ADVANCED_ROUTER=y            # IP_MULTIPLE_TABLES depends on it
+CONFIG_IP_MULTIPLE_TABLES=y            # ip rules: more than one routing table
+CONFIG_IPV6_MULTIPLE_TABLES=y          # the same for IPv6

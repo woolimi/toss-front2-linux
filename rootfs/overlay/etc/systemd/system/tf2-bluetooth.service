@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Bind the Bluetooth chip once its firmware is on the mounted root filesystem
+Documentation=file:/usr/local/sbin/tf2-bluetooth
+# bluetoothd up first: it powers hci0 as soon as the setup is done, before the kernel's auto power-off,
+# which would power the chip down and make bluetoothd's power-on download the firmware a second time
+Wants=bluetooth.service
+After=bluetooth.service local-fs.target
+ConditionPathExists=/sys/module/hci_uart/parameters/qca_defer
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/tf2-bluetooth
+
+[Install]
+WantedBy=multi-user.target

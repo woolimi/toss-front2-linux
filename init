@@ -1,0 +1,147 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+/bin/busybox --install -s /bin
+mkdir -p /proc /sys /dev /tmp /run /sys/kernel/config
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
+mount -t configfs configfs /sys/kernel/config
+# Where the messages go: the panel on a verbose command line (ignore_loglevel: slot b's rescue image and
+# the 6.1 build), the kernel log on a quiet one (the product boot; the journal picks it up). A rescue on
+# a quiet command line takes the panel at its decision (panel_verbose).
+quiet=1
+for w in $(cat /proc/cmdline); do [ "$w" != ignore_loglevel ] || quiet=; done
+if [ -n "$quiet" ]; then exec >/dev/kmsg 2>&1; else exec >/dev/tty0 2>&1; fi
+panel_verbose() {
+  exec >/dev/tty0 2>&1
+  printf '\033[?25h'                      # the cursor vt.global_cursor_default=0 hid
+  dmesg | tail -n 60                       # what a verbose boot would have left on the panel
+  dmesg -n 8; quiet=
+}
+echo 1 > /sys/class/leds/yellow/brightness
+echo "=== toss front 2 initramfs: $(uname -r) build $(cat /etc/build-stamp 2>/dev/null) ==="
+
+# Boot the disk rootfs (userdata, ext4 labelled tf2root, see tf2-root) with switch_root unless one of
+# these keeps us in rescue: tf2.rescue on the cmdline, no rootfs, a failed mount, /.tf2-rescue-once on
+# the rootfs (removed here, so it holds for one boot) or no /sbin/init. Rescue services (gadget,
+# telnetd, DHCP) start only after this decision, so nothing of ours is left for the rootfs's own units
+# to fight over when we switch.
+R=/newroot
+rescue=
+for w in $(cat /proc/cmdline); do
+  case "$w" in tf2.rescue|tf2.rescue=*) rescue="tf2.rescue on the kernel command line" ;; esac
+done
+if [ -z "$rescue" ]; then
+  i=0
+  while :; do
+    dev=$(tf2-root find); rc=$?   # 0 rootfs, 3 no userdata yet, other: not a rootfs
+    [ $rc = 3 ] && [ $i -lt 10 ] || break   # the UFS LUNs may still be scanning
+    i=$((i+1)); sleep 1
+  done
+  [ $rc = 0 ] || rescue=$dev
+fi
+if [ -z "$rescue" ]; then
+  mkdir -p $R
+  if ! err=$(mount -t ext4 -o ro "$dev" $R 2>&1); then
+    rescue="mount $dev failed: $err"
+  else
+    if [ -e $R/.tf2-rescue-once ]; then
+      if mount -o remount,rw $R && rm -f $R/.tf2-rescue-once; then
+        rescue="/.tf2-rescue-once was set on $dev (cleared, next boot goes to the rootfs)"
+      else
+        rescue="/.tf2-rescue-once is set on $dev and could not be cleared"
+      fi
+    elif ! { [ -x $R/sbin/init ] || chroot $R test -x /sbin/init 2>/dev/null; }; then
+      rescue="no executable /sbin/init on $dev"
+    elif ! { [ -d $R/dev ] && [ -d $R/proc ] && [ -d $R/sys ]; }; then
+      rescue="$dev has no /dev, /proc or /sys mount point"
+    elif ! [ -f /init ]; then   # switch_root's own check; failing inside it would kill PID 1
+      rescue="initramfs has no /init for switch_root"
+    fi
+    [ -n "$rescue" ] && { sync; umount $R || { mount -o remount,ro $R && rescue="$rescue; umount failed, left read-only on $R" ||
+      rescue="$rescue; umount and remount,ro failed, $R still read-write"; }; }
+  fi
+fi
+if [ -z "$rescue" ]; then
+  echo "rootfs $dev -> switch_root /sbin/init"
+  # systemd starts at the frequency the bootloader left otherwise; tf2-cpufreq.service, which selects the
+  # same governor, comes after its unit loading. The rescue keeps the bootloader's.
+  if ! [ -e $R/etc/tf2-cpufreq-off ]; then
+    for g in /sys/devices/system/cpu/cpufreq/policy*/scaling_governor; do
+      [ ! -e "$g" ] || echo schedutil > "$g" || echo "schedutil not taken by $g"
+    done
+  fi
+  tf2-wdt-release   # the boot watchdog of tf2wdt= (no-op without it): booted, stop it
+  umount /sys/kernel/config /dev/pts
+  for m in /dev /proc /sys; do mount --move $m $R$m || echo "moving $m failed; systemd mounts its own"; done
+  exec switch_root -c /dev/console $R /sbin/init
+fi
+[ -z "$quiet" ] || panel_verbose
+tf2-wdt-release     # the rescue pets nothing: stop the boot watchdog of tf2wdt= (no-op without it)
+mkdir -p /run; echo "$rescue" > /run/tf2-rescue-reason
+echo "=== RESCUE: $rescue ==="
+# busybox sh runs its reboot applet before anything on PATH; interactive shells (telnet) read
+# $ENV, which sends reboot through tf2-reboot (reboot -f arms the watchdog first)
+echo 'reboot() { /bin/tf2-reboot "$@"; }' > /etc/tf2-shrc
+export ENV=/etc/tf2-shrc
+G=/sys/kernel/config/usb_gadget/g1
+mkdir -p $G && cd $G
+echo 0x18d1 > idVendor; echo 0xd001 > idProduct
+mkdir -p strings/0x409
+echo "toss-front2-linux" > strings/0x409/product
+echo "TOSSPMOS" > strings/0x409/serialnumber
+mkdir -p configs/c.1 functions/ncm.usb0
+# fixed MACs and bcdDevice (rootfs/config.sh): macOS ignores a new MAC or a new accessory (bcdDevice
+# defaults to the kernel version) while the Mac is locked
+[ -f /etc/tf2-usb.conf ] && . /etc/tf2-usb.conf
+if [ -z "$USB_BCD_DEVICE" ]; then echo "no USB_BCD_DEVICE in /etc/tf2-usb.conf: bcdDevice is the kernel version"
+elif ! echo "$USB_BCD_DEVICE" > bcdDevice; then echo "fixed bcdDevice not set; the Mac sees the kernel version"; fi
+if [ -n "$USB_HOST_ADDR" ] && echo "$USB_HOST_ADDR" > functions/ncm.usb0/host_addr && echo "$USB_DEV_ADDR" > functions/ncm.usb0/dev_addr; then :
+else echo "fixed NCM MACs not set; the Mac sees a random one"; fi
+ln -s functions/ncm.usb0 configs/c.1/
+telnetd -l /bin/sh -p 23
+cd /
+echo "telnet 172.16.42.1"
+cat > /udhcpc.sh <<'EOS'
+#!/bin/sh
+case "$1" in
+  bound|renew)
+    ifconfig $interface $ip netmask ${subnet:-255.255.255.0} up
+    for r in $router; do route add default gw $r dev $interface 2>/dev/null; break; done
+    for d in $dns; do echo "nameserver $d"; done > /etc/resolv.conf
+    echo "=== LAN $interface $ip (telnet $ip) ===" > /dev/tty0 ;;
+esac
+EOS
+chmod +x /udhcpc.sh; mkdir -p /etc
+# The cable decides the controller role (extcon on gpio89): cable in -> UDC + usb0, cable out -> no UDC,
+# hub + eth0. Bind the gadget to each new UDC, give usb0 its address and run DHCP on each new eth0
+# (eth0 is recreated on every switch to host mode).
+E=; F=; n=0
+while true; do
+  U=$(ls /sys/class/udc 2>/dev/null | head -1)
+  if [ -n "$U" ] && [ -z "$(cat $G/UDC)" ]; then
+    if echo "$U" > $G/UDC; then echo "udc: $U"; F=; elif [ "$F" != "$U" ]; then echo "UDC bind $U failed"; F=$U; fi
+  fi
+  n=$((n+1))
+  if [ $n = 20 ] && [ -z "$U" ] && [ ! -e /sys/class/net/eth0 ]; then
+    echo "neither UDC nor eth0 after 20 s"
+    mkdir -p /sys/kernel/debug; mount -t debugfs none /sys/kernel/debug
+    echo "--- deferred:"; cat /sys/kernel/debug/devices_deferred
+    echo "--- dmesg:"; dmesg | grep -iE "usb|dwc|extcon|phy|hub|defer|fail|error" | tail -30
+  fi
+  if [ -e /sys/class/net/usb0 ] && ! ifconfig usb0 | grep -q 172.16.42.1; then
+    ifconfig usb0 172.16.42.1 netmask 255.255.255.0 up && echo "usb0 up 172.16.42.1"
+  fi
+  e=$(cat /sys/class/net/eth0/ifindex 2>/dev/null)
+  if [ "$e" != "$E" ]; then
+    [ -f /run/udhcpc.pid ] && kill $(cat /run/udhcpc.pid) 2>/dev/null; rm -f /run/udhcpc.pid
+    if [ -n "$e" ]; then
+      echo "eth0 appeared -> DHCP"
+      ifconfig eth0 up
+      udhcpc -i eth0 -s /udhcpc.sh -p /run/udhcpc.pid -t 5 -T 3 -A 5 -b
+    fi
+    E=$e
+  fi
+  sleep 1
+done

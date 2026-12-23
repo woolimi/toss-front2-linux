@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Wi-Fi station: iwd joins the network (iwctl), systemd-networkd runs DHCP on it
+[Match]
+Name=wlan0
+
+[Network]
+DHCP=yes
+# iwd roams by reassociating; keep the address across the short carrier loss
+IgnoreCarrierLoss=3s

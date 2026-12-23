@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Reboot into the initramfs rescue environment (busybox, telnet 23) once: the initramfs sees
+# /.tf2-rescue-once on this filesystem, deletes it and stays in rescue instead of switching root.
+set -eu
+[ "$(id -u)" = 0 ] || exec sudo "$0" "$@"
+touch /.tf2-rescue-once
+sync
+echo "tf2-rescue: next boot stays in the rescue environment; rebooting"
+systemctl reboot

@@ -1,0 +1,19 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Bind the Bluetooth chip now that the root filesystem, which holds its rampatch and NVM, is mounted.
+# The kernel command line keeps hci_qca from binding at boot (hci_uart.qca_defer=1,
+# patch/apply-hci-qca.py): clear that and probe each serdev device whose DT node is a
+# qcom,wcn*-bt chip. hci_qca then loads the firmware and registers hci0, which bluetoothd powers on.
+set -eu
+echo 0 > /sys/module/hci_uart/parameters/qca_defer
+n=0
+for d in /sys/bus/serial/devices/*; do
+  [ -e "$d/of_node/compatible" ] || continue  # no match for the glob, or no DT node
+  tr '\0' '\n' < "$d/of_node/compatible" | grep -qx 'qcom,wcn[0-9]*-bt' || continue
+  n=$((n + 1))
+  [ ! -e "$d/driver" ] || continue  # already bound (the unit ran before)
+  echo "${d##*/}" > /sys/bus/serial/drivers_probe
+  [ -e "$d/driver" ] || { echo "tf2-bluetooth: ${d##*/} did not bind" >&2; exit 1; }
+  echo "tf2-bluetooth: ${d##*/} bound to $(basename "$(readlink "$d/driver")")"
+done
+[ $n -gt 0 ] || { echo "tf2-bluetooth: no Bluetooth serdev device" >&2; exit 1; }

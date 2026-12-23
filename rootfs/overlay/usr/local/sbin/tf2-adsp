@@ -1,0 +1,25 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Start the audio DSP now that the root filesystem, which holds its firmware, is mounted. The kernel does
+# not start it at boot (qcom,khaje-adsp-pas, patch/apply-audio-khaje.py): its image is the device's own
+# (/lib/firmware/qcom/sm6225/toss-front2/adsp.mdt, rootfs/scripts/install-firmware.sh). Once it runs,
+# its audio services come up over GPR and the LPASS macros, the WCD9370 and the sound card probe.
+set -eu
+TIMEOUT=10   # seconds for the DSP to reach "running"
+r=
+for d in /sys/class/remoteproc/*; do
+  [ -e "$d/name" ] || continue  # no match for the glob
+  [ "$(cat "$d/name")" = adsp ] && r=$d && break
+done
+[ -n "$r" ] || { echo "tf2-adsp: no remoteproc named adsp" >&2; exit 1; }
+state=$(cat "$r/state")
+if [ "$state" != running ]; then
+  echo start > "$r/state"
+  i=0
+  while state=$(cat "$r/state"); [ "$state" != running ]; do
+    i=$((i + 1))
+    [ $i -le $((TIMEOUT * 10)) ] || { echo "tf2-adsp: ${r##*/} is $state, not running" >&2; exit 1; }
+    sleep 0.1
+  done
+fi
+echo "tf2-adsp: ${r##*/} ($(cat "$r/firmware")) running"

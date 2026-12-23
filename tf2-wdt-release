@@ -1,0 +1,24 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+# init calls this once the boot is decided (switch_root or rescue): with tf2wdt=<seconds> on the kernel command line the kernel
+# started the APSS watchdog for the boot (init/tf2wdt.c) and, with watchdog.handle_boot_enabled=0,
+# nobody pets it. Booting to here is the success it waited for, so stop it before the rescue shell
+# (which pets nothing) or systemd (which arms it only for a reboot, RebootWatchdogSec) take over.
+# Through the driver when it is bound (open, magic 'V', close: qcom-wdt stops and the watchdog core
+# forgets the running state), else, or if it still runs, by clearing the enable register.
+# Without tf2wdt= it does nothing.
+WDT=0x0f017000          # board DTS watchdog@f017000 (qcom,kpss-wdt register layout), as tf2-reboot
+case " $(cat /proc/cmdline) " in *" tf2wdt="*) ;; *) exit 0 ;; esac
+how=
+if [ -c /dev/watchdog ] && printf V > /dev/watchdog; then how="qcom-wdt"; fi
+en=$(devmem $((WDT + 0x8)) 32) || { echo "tf2wdt: could not read WDT_EN" >&2; exit 1; }
+if [ $((en & 1)) = 1 ]; then
+  devmem $((WDT + 0x8)) 32 0 || { echo "tf2wdt: could not stop the watchdog" >&2; exit 1; }
+  how="${how:+$how did not stop it; }WDT_EN cleared"
+fi
+# the uptime against the qcom-wdt probe time in dmesg gives the margin left of its 30 s
+echo "tf2wdt: watchdog stopped (${how:-not running}) at $(cut -d' ' -f1 /proc/uptime) s"
+# WDIOF_CARDRESET (0x20): qcom-wdt saw the previous reset come from a bite
+bs=$(cat /sys/class/watchdog/watchdog0/bootstatus 2>/dev/null) && [ $((bs & 32)) != 0 ] &&
+  echo "tf2wdt: the previous boot was reset by the watchdog"
+exit 0

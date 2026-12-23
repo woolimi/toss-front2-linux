@@ -1,0 +1,53 @@
+Linux for the Toss Front 2
+
+Unless a file says otherwise in its SPDX-License-Identifier line, the files in this repository are
+licensed under the GNU General Public License version 2 only (GPL-2.0-only, the text is in LICENSE).
+The kernel patches, drivers and device tree are derivative works of the Linux kernel.
+
+Files under other terms, or taken from elsewhere
+-------------------------------------------------
+
+lts/sm6225-toss-front2.dts, sm6225-toss-front2.dts
+    BSD-3-Clause, as the Qualcomm SoC device trees of the Linux kernel they include
+    (arch/arm64/boot/dts/qcom/sm6115.dtsi).
+
+patch/ope/core.c, params.c, params.h, pipeline.c, pipeline.h, camss-config.h, Kconfig, Makefile
+    The Qualcomm CAMSS Offline Processing Engine driver of the patch series by Loic Poulain
+    (Qualcomm), version 14, posted to the linux-media mailing list, with changes for this board.
+    GPL-2.0, GPL-2.0-only, GPL-2.0-or-later and GPL-2.0-only WITH Linux-syscall-note as each file
+    states; copyright Qualcomm Technologies, Inc. and/or its subsidiaries.
+
+patch/ope/v4l2-isp.c, media-v4l2-isp.h, uapi-v4l2-isp.h
+    The Video4Linux2 generic ISP parameter helpers of Linux 7.4. GPL-2.0-or-later and
+    GPL-2.0 WITH Linux-syscall-note as each file states; copyright 2025 Ideas On Board Oy
+    (Jacopo Mondi).
+
+patch/gpucc-khaje.c
+    Based on Linux's drivers/clk/qcom/gpucc-sm6115.c, with the PLL configuration and rates of the
+    vendor kernel's gpucc-khaje.c. GPL-2.0-only, as both.
+
+patch/apply-*.py
+    Carry fragments of the Linux kernel sources they edit, GPL-2.0 as those files.
+
+tests/fixtures/*-excerpt*
+    Excerpts of Linux 6.1 and 6.18 source files, under the licence of the file each comes from
+    (its SPDX line in the kernel tree).
+
+tests/fixtures/sde-primary-retry*.bin
+    The first six 4096-byte blocks of a device's boot LUN (protective MBR, GPT header and entries),
+    with the disk GUID and the unique partition GUIDs replaced by made-up values.
+
+stock-dtbo-labels.txt
+    The label names the device's stock dtbo refers to, so that the build can give each one a target
+    in the board DTB. Names only; the dtbo itself is not part of this repository.
+
+Not in this repository
+----------------------
+
+The device's own firmware (GPU zap shader, modem, WLAN and ADSP images, Wi-Fi board data) and its
+stock images are signed for or belong to the device and are not redistributed. The build reads them
+from a directory on the build machine (docs/manual.md, "Host directory").
+
+Fetched at build time, under their own licences: the Linux kernel tarball (lts/kernel.env), Ubuntu
+packages, the ROS 2 apt source package and the linux-msm/audioreach-topology macros
+(rootfs/config.sh).

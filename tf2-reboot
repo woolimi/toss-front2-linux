@@ -1,0 +1,37 @@
+#!/bin/busybox sh
+# SPDX-License-Identifier: GPL-2.0-only
+# reboot in the rescue: its telnet shell calls it through the reboot() function in /etc/tf2-shrc ($ENV,
+# set by init); flash-lan.sh sends its own copy.
+# With -f, the immediate reboot (a plain reboot only signals our shell PID 1 and does nothing), it
+# first starts the APSS watchdog through its registers with a 30 s bite: a reboot that hangs in the
+# kernel's restart path is reset instead of waiting for a power cycle. The driver does not know the
+# watchdog runs, so its reboot notifier does not stop it, whatever the kernel's command line; the
+# SoC reset of a normal reboot clears it. The counter advances at the full 32 kHz only while a CPU is
+# out of WFI (about 1/94 of that with all CPUs in WFI), so 30 s is the bite for a hang that keeps a CPU
+# busy; a hang with every CPU in WFI takes far longer.
+# tf2-reboot -f bootloader stops in ABL's fastboot, through tf2-reboot-arg (busybox reboot takes no
+# argument): the one next to this script, or /bin's.
+WDT=0x0f017000          # board DTS watchdog@f017000 (qcom,kpss-wdt register layout)
+TICKS=0xf0000           # 30 s of the 32 kHz sleep clock
+ARG_TOOL=$(dirname "$0")/tf2-reboot-arg
+[ -x "$ARG_TOOL" ] || ARG_TOOL=/bin/tf2-reboot-arg
+arg=
+for a in "$@"; do [ "$a" != bootloader ] || arg=$a; done
+# refused before the watchdog runs
+if [ -n "$arg" ]; then
+  [ "$*" = "-f $arg" ] || { echo "usage: tf2-reboot -f $arg" >&2; exit 64; }
+  [ -x "$ARG_TOOL" ] || { echo "tf2-reboot: no tf2-reboot-arg" >&2; exit 1; }
+fi
+for a in "$@"; do
+  case $a in
+    -*f*)
+      if devmem $((WDT + 0x8)) 32 0 && devmem $((WDT + 0x10)) 32 $TICKS && devmem $((WDT + 0x14)) 32 $TICKS &&
+         devmem $((WDT + 0x4)) 32 1 && devmem $((WDT + 0x8)) 32 1; then
+        echo "reboot: watchdog armed (30 s)"
+      else
+        echo "reboot: could not arm the watchdog" >&2
+      fi ;;
+  esac
+done
+[ -n "$arg" ] || exec /bin/busybox reboot "$@"
+exec "$ARG_TOOL" "$arg"

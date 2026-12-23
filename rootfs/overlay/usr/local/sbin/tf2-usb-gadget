@@ -1,0 +1,39 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Create the NCM gadget (same ids as the initramfs, so the Mac sees the same device) and bind it
+# to the UDC if one exists and the gadget is not bound yet. Adopts a gadget the initramfs left.
+set -eu
+CFG=/sys/kernel/config
+G=$CFG/usb_gadget/g1
+mountpoint -q $CFG || mount -t configfs configfs $CFG
+if [ ! -d $G ]; then
+  mkdir $G
+  echo 0x18d1 > $G/idVendor
+  echo 0xd001 > $G/idProduct
+  mkdir $G/strings/0x409
+  echo toss-front2-linux > $G/strings/0x409/product
+  echo TOSSPMOS > $G/strings/0x409/serialnumber
+  mkdir $G/configs/c.1 $G/functions/ncm.usb0
+  # fixed MACs and bcdDevice (/etc/tf2-usb.conf from rootfs/config.sh): macOS ignores a new MAC or a
+  # new accessory (bcdDevice defaults to the kernel version) while the Mac is locked
+  if [ -f /etc/tf2-usb.conf ]; then
+    . /etc/tf2-usb.conf
+    if [ -z "${USB_BCD_DEVICE:-}" ]; then echo "no USB_BCD_DEVICE in /etc/tf2-usb.conf: bcdDevice is the kernel version" >&2
+    elif ! echo "$USB_BCD_DEVICE" > $G/bcdDevice; then echo "fixed bcdDevice not set" >&2; fi
+    { echo "${USB_HOST_ADDR:-}" > $G/functions/ncm.usb0/host_addr &&
+      echo "${USB_DEV_ADDR:-}" > $G/functions/ncm.usb0/dev_addr; } || echo "fixed NCM MACs not set: random ones" >&2
+  else
+    echo "no /etc/tf2-usb.conf: random NCM MACs" >&2
+  fi
+  ln -s $G/functions/ncm.usb0 $G/configs/c.1/
+fi
+for i in 1 2 3 4 5 6 7 8 9 10; do
+  udc=$(ls /sys/class/udc 2>/dev/null | head -1)
+  [ -n "$udc" ] || { echo "no UDC (host mode)"; exit 0; }
+  cur=$(cat $G/UDC)
+  [ -z "$cur" ] || { echo "gadget bound to $cur"; exit 0; }
+  if echo "$udc" > $G/UDC 2>/dev/null; then echo "gadget bound to $udc"; exit 0; fi
+  sleep 1
+done
+echo "could not bind the gadget to $udc" >&2
+exit 1

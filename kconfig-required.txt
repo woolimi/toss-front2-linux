@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Kernel options the disk rootfs (Ubuntu 24.04, systemd 255, ROS 2 Jazzy DDS) needs.
+# build.sh applies every line with scripts/config before olddefconfig and checks the final .config
+# against it (kconfig-req.py). Values: y (built in; m does not count, the rootfs has no modules)
+# or n (unset). Format: CONFIG_NAME=value  # who needs it
+#
+# systemd README v255, "Kernel Config Options" (required)
+CONFIG_DEVTMPFS=y               # systemd: required
+CONFIG_CGROUPS=y                # systemd: required
+CONFIG_INOTIFY_USER=y           # systemd: required
+CONFIG_SIGNALFD=y               # systemd: required
+CONFIG_TIMERFD=y                # systemd: required
+CONFIG_EPOLL=y                  # systemd: required
+CONFIG_UNIX=y                   # systemd: required
+CONFIG_SYSFS=y                  # systemd: required
+CONFIG_PROC_FS=y                # systemd: required
+CONFIG_FHANDLE=y                # systemd: required (udev, mount handling)
+CONFIG_SYSFS_DEPRECATED=n       # systemd: udev fails with the legacy sysfs layout
+CONFIG_UEVENT_HELPER=n          # systemd: legacy hotplug helper must stay unused
+CONFIG_FW_LOADER_USER_HELPER=n  # systemd: userspace firmware loading is not supported
+CONFIG_DMIID=y                  # systemd: udev rules, virtualization detection
+CONFIG_BLK_DEV_BSG=y            # systemd: SCSI serial numbers for /dev/disk links
+CONFIG_NET_NS=y                 # systemd: PrivateNetwork= (localed and others)
+CONFIG_USER_NS=y                # systemd: PrivateUsers=
+# systemd README v255, "optional but strongly recommended"
+CONFIG_IPV6=y                   # systemd, ROS 2 DDS: IPv6 sockets
+CONFIG_AUTOFS_FS=y              # systemd: automount units
+CONFIG_TMPFS_XATTR=y            # systemd: xattrs on /run, /tmp
+CONFIG_TMPFS_POSIX_ACL=y        # systemd: ACLs on /run (logind, journal)
+CONFIG_EXT4_FS_POSIX_ACL=y      # systemd: ACLs on the rootfs (journal)
+CONFIG_SECCOMP=y                # systemd: SystemCallFilter=
+CONFIG_SECCOMP_FILTER=y         # systemd: SystemCallFilter=
+CONFIG_KCMP=y                   # systemd: kcmp()
+# systemd README v255, resource control and services
+CONFIG_CGROUP_SCHED=y           # systemd: CPUShares=/CPUWeight=
+CONFIG_FAIR_GROUP_SCHED=y       # systemd: CPUShares=/CPUWeight=
+CONFIG_CFS_BANDWIDTH=y          # systemd: CPUQuota=
+CONFIG_BPF=y                    # systemd: IPAddressDeny=, SocketBind*=
+CONFIG_BPF_SYSCALL=y            # systemd: IPAddressDeny=, SocketBind*=
+CONFIG_BPF_JIT=y                # systemd: IPAddressDeny=, SocketBind*=
+CONFIG_CGROUP_BPF=y             # systemd: IPAddressDeny=, DevicePolicy= on cgroup v2
+CONFIG_PSI=y                    # systemd: systemd-oomd
+CONFIG_RT_GROUP_SCHED=n         # systemd: recommends it off
+CONFIG_EFI_PARTITION=y          # GPT on the UFS LUNs
+# cgroup v2 controllers systemd delegates (memory, pids, cpuset, io)
+CONFIG_MEMCG=y                  # systemd: MemoryMax=, oomd
+CONFIG_CGROUP_PIDS=y            # systemd: TasksMax=
+CONFIG_CPUSETS=y                # systemd: AllowedCPUs=
+CONFIG_BLK_CGROUP=y             # systemd: IO*=
+CONFIG_CGROUP_DEVICE=y          # systemd: DeviceAllow=
+# namespaces systemd sandboxing uses
+CONFIG_NAMESPACES=y             # systemd: Private*=, Protect*=
+CONFIG_UTS_NS=y                 # systemd: ProtectHostname=
+CONFIG_IPC_NS=y                 # systemd: PrivateIPC=
+CONFIG_PID_NS=y                 # systemd: PrivatePIDs=, nspawn
+# filesystems
+CONFIG_TMPFS=y                  # systemd: /run, /tmp, /dev/shm
+CONFIG_SHMEM=y                  # POSIX shared memory (/dev/shm), memfd
+CONFIG_EXT4_FS=y                # rootfs
+CONFIG_EXT4_FS_SECURITY=y       # ext4 security.* xattrs: file capabilities (setcap)
+CONFIG_FS_POSIX_ACL=y           # ACL core
+CONFIG_UNIX98_PTYS=y            # ssh, terminals
+CONFIG_VT=y                     # the rescue's console on the panel
+# IPC and networking for ROS 2 DDS (Fast DDS / Cyclone DDS)
+CONFIG_SYSVIPC=y                # DDS shared-memory transport, boost.interprocess
+CONFIG_POSIX_MQUEUE=y           # POSIX message queues
+CONFIG_INET=y                   # UDP/IP
+CONFIG_IP_MULTICAST=y           # DDS discovery (SPDP multicast)
+CONFIG_PACKET=y                 # systemd-networkd DHCP client, avahi
+CONFIG_FUTEX=y                  # pthreads
+CONFIG_EVENTFD=y                # systemd, ROS 2 executors
+CONFIG_MEMFD_CREATE=y           # systemd, DDS shared memory
+# CPU frequency and idle (board DTS: cpufreq_hw, PSCI idle states). The default governor is
+# userspace, which keeps the frequency the bootloader left: the initramfs and rescue never change
+# it. The rootfs unit tf2-cpufreq.service selects schedutil after boot.
+CONFIG_CPU_FREQ=y                        # cpufreq core
+CONFIG_ARM_QCOM_CPUFREQ_HW=y             # OSM/EPSS driver for qcom,cpufreq-hw
+CONFIG_CPU_FREQ_STAT=y                   # time_in_state, trans_table
+CONFIG_CPU_FREQ_GOV_USERSPACE=y          # default governor
+CONFIG_CPU_FREQ_DEFAULT_GOV_USERSPACE=y  # boot and rescue keep the bootloader frequency
+CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=n  # (choice) not the default
+CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=n # (choice) not the default
+CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y          # tf2-cpufreq.service
+CONFIG_CPU_FREQ_GOV_PERFORMANCE=y        # load tests at the maximum frequency
+CONFIG_CPU_IDLE=y                        # cpuidle core
+CONFIG_CPU_IDLE_GOV_MENU=y               # idle governor
+CONFIG_ARM_PSCI_CPUIDLE=y                # PSCI idle states
+CONFIG_ARM_PSCI_CPUIDLE_DOMAIN=y         # cluster and CCI states (OS-initiated mode)
+CONFIG_QCOM_TSENS=y                      # temperatures (board DTS tsens0)
+CONFIG_THERMAL_OF=y                      # DT thermal zones
+# Thermal throttling (board DTS thermal-zones cooling-maps): the passive trips cap each cluster's
+# frequency through its cpufreq cooling device under the step_wise governor
+CONFIG_THERMAL=y                         # thermal core
+CONFIG_CPU_THERMAL=y                     # CPU cooling devices
+CONFIG_CPU_FREQ_THERMAL=y                # cpufreq cooling (cooling_deviceN type cpufreq-cpuN)
+CONFIG_THERMAL_GOV_STEP_WISE=y           # governor of the passive trips
+CONFIG_THERMAL_DEFAULT_GOV_STEP_WISE=y   # (choice) zones without a governor use it
+CONFIG_THERMAL_WRITABLE_TRIPS=y          # trip_point_N_temp writable by root (throttle tests)
+# Hardware watchdog: systemd's RebootWatchdogSec leaves it armed through the restart path
+# (watchdog.stop_on_reboot=0); the rescue's reboot -f arms it through its registers (tf2-reboot)
+CONFIG_WATCHDOG=y                        # watchdog core
+CONFIG_QCOM_WDT=y                        # APSS watchdog (board DTS watchdog@f017000)
+CONFIG_WATCHDOG_SYSFS=y                  # /sys/class/watchdog/watchdog0/{state,timeout}

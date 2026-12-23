@@ -1,0 +1,16 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# First-boot SSH host keys: ed25519 and ecdsa only (RSA takes about 25 s on this CPU).
+# Each key is written under a temporary name, synced and then renamed, so a power cut never leaves
+# a truncated key behind; a missing or empty key or .pub is made again on the next boot.
+set -e
+for t in ed25519 ecdsa; do
+  k=/etc/ssh/ssh_host_${t}_key
+  [ -s "$k" ] && [ -s "$k.pub" ] && continue
+  rm -f "$k.tmp" "$k.tmp.pub"
+  ssh-keygen -q -t "$t" -N "" -f "$k.tmp"
+  sync "$k.tmp" "$k.tmp.pub"
+  mv -f "$k.tmp.pub" "$k.pub"
+  mv -f "$k.tmp" "$k"
+done
+sync /etc/ssh

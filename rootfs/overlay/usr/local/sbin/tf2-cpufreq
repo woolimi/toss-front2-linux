@@ -1,0 +1,15 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Select schedutil on every cpufreq policy. The kernel's default governor is userspace, which keeps the
+# frequency the bootloader left, so the initramfs and rescue never run faster than that. With
+# /etc/tf2-cpufreq-off on this filesystem the unit is skipped and the boot frequency stays.
+set -eu
+n=0
+for p in /sys/devices/system/cpu/cpufreq/policy*; do
+  [ -e "$p/scaling_governor" ] || continue  # no match for the glob
+  echo schedutil > "$p/scaling_governor"
+  [ "$(cat "$p/scaling_governor")" = schedutil ] || { echo "tf2-cpufreq: ${p##*/} did not take schedutil" >&2; exit 1; }
+  n=$((n + 1))
+done
+[ $n -gt 0 ] || { echo "tf2-cpufreq: no cpufreq policy" >&2; exit 1; }
+echo "tf2-cpufreq: schedutil on $n policies"

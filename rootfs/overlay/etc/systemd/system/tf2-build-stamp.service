@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Publish the kernel build stamp (tf2.build= on the command line) as /etc/build-stamp
+DefaultDependencies=no
+Before=sysinit.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tf2-build-stamp
+
+[Install]
+WantedBy=sysinit.target

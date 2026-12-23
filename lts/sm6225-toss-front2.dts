@@ -1,0 +1,2461 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/*
+ * Toss Front 2 (Qualcomm SM6225 "khaje", Quectel module) on the mainline LTS kernel.
+ *
+ * There is no SM6225 SoC description upstream. Khaje is a derivative of SM6115 ("bengal"): the stock
+ * DT drives its interconnects with the bengal drivers (qcom,bengal-bimc/-system_noc/-config_noc),
+ * its TLMM has the same 113 GPIOs + ufs_reset with the same pin functions as qcom,sm6115-tlmm, and
+ * the 6.1 port already ran it on the SM6115 GCC driver. So this board sits on sm6115.dtsi and
+ * overrides the blocks where khaje differs, each with the stock evidence next to it:
+ *   - reserved memory: the khaje firmware layout (IPA, GPU, video and ADSP regions move)
+ *   - UFS: a 2-lane QMP v4 PHY (stock qcom,ufs-phy-qmp-v4-khaje) instead of bengal's 1-lane one
+ *   - USB: a Synopsys femto HS PHY (stock qcom,usb-hsphy-snps-femto) instead of QUSB2, no SS PHY
+ *   - CPU idle states and thermal sensors: the stock values
+ *   - GCC: SM6115's, with khaje's PLL types (Lucid, GPLL9 Zonda)
+ *   - display: the DPU is bengal's, but the display clock controller and the DSI PHY are SM6375's
+ *
+ *   - GPU: the Adreno 610 is bengal's, its clock controller (a Zonda PLL) and frequency table khaje's
+ *   - audio: the ADSP runs AudioReach (GPR, q6apm, q6prm) instead of bengal's APR services
+ *   - camera: the CSID and TFE are qcm2290's, the CSIPHYs an older revision with other rails; the offline ISP
+ *     (OPE) is qcm2290's with khaje's clock rates
+ *
+ * Enabled: the hardware the 6.1 port uses (UFS, USB, PMIC arbiter, cpufreq, idle states, TSENS,
+ * watchdog, simple-framebuffer), the apps SMMU, the display with its backlight, the touch panel, the
+ * status LEDs, the GPU, Bluetooth, the modem (as the host of the Wi-Fi firmware), Wi-Fi, audio (ADSP,
+ * LPASS macros, SoundWire, WCD9370, speaker amplifier), both front cameras (camera PMIC, CCI, AW95016
+ * expanders, CAMSS, two GC05A2, the offline ISP), the power and SP keys, the board's control lines and
+ * the three 2-wire UARTs (QUP SE0, SE1, SE5). Upstream nodes that are on by default but only matter for
+ * later peripherals (crypto) are disabled below until their peripheral is brought up.
+ */
+
+/dts-v1/;
+
+#include <dt-bindings/clock/qcom,sm6115-lpasscc.h>
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/soc/qcom,gpr.h>
+#include <dt-bindings/thermal/thermal.h>
+#include "sm6115.dtsi"
+#include "pm6125.dtsi"
+
+/ {
+	model = "Toss Front 2";
+	/*
+	 * qcom,sm6115 last: the SoC-keyed tables (UBWC, PD mapper, cpufreq-dt blocklist) need it. ABL's stock
+	 * overlay replaces the root compatible with "qcom,khaje-idp", "qcom,khaje", "qcom,idp", so the UBWC
+	 * and PD mapper tables also get a qcom,khaje entry (patch/apply-ubwc-khaje.py, apply-pd-mapper-khaje.py).
+	 */
+	compatible = "toss,front2", "qcom,sm6225", "qcom,sm6115";
+	chassis-type = "embedded";
+
+	/* ABL picks this DTB by these ids (khaje 0x24a) */
+	qcom,msm-id = <0x24a 0x10000 0x206 0x10000>;
+	qcom,board-id = <0x00 0x00>;
+
+	aliases {
+		serial1 = &uart3;	/* Bluetooth UART, ttyHS1; serial0 is left for a debug UART */
+		serial2 = &uart0;	/* QUP SE0, the SP's UART (stock ttyHS2) */
+		serial3 = &uart5;	/* QUP SE5 (stock ttyHS3) */
+		serial4 = &uart1;	/* QUP SE1 (stock ttyHS1) */
+	};
+
+	/* ABL writes the DDR ranges into the node at path /memory, which must have no unit address */
+	/delete-node/ memory@80000000;
+
+	memory {
+		device_type = "memory";
+		reg = <0x0 0x0 0x0 0x0>;
+	};
+
+	ddr-regions {
+	};
+
+	chosen {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		stdout-path = "framebuffer0";
+
+		/*
+		 * The panel scanout ABL leaves running (cont_splash_memory): the console until the DRM
+		 * driver has the panel, which then removes this framebuffer and fbcon moves to its own
+		 */
+		framebuffer0: framebuffer@5c000000 {
+			compatible = "simple-framebuffer";
+			reg = <0 0x5c000000 0 (800 * 1280 * 4)>;
+			width = <800>;
+			height = <1280>;
+			stride = <(800 * 4)>;
+			format = "a8r8g8b8";
+			status = "okay";
+		};
+	};
+
+	/*
+	 * Status LEDs (stock led_gpio: red 31, green 71, yellow 50, camera 106, active high). Green
+	 * blinks while the kernel runs (steady on or off: hung), red lights on a panic, yellow has no
+	 * trigger and is lit by init when the initramfs runs (the disk-activity trigger follows libata
+	 * only, not UFS). The camera LED is a plain GPIO LED in the same stock gpio-leds node (the camera
+	 * flash is a separate CCI device, qcom,led-flash@63) and stays off.
+	 */
+	leds {
+		compatible = "gpio-leds";
+
+		led-red {
+			label = "red";
+			gpios = <&tlmm 31 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "panic";
+			default-state = "off";
+		};
+
+		led-green {
+			label = "green";
+			gpios = <&tlmm 71 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "heartbeat";
+		};
+
+		led-yellow {
+			label = "yellow";
+			gpios = <&tlmm 50 GPIO_ACTIVE_HIGH>;
+			default-state = "off";
+		};
+
+		led-camera {
+			label = "camera";
+			gpios = <&tlmm 106 GPIO_ACTIVE_HIGH>;
+			default-state = "off";
+		};
+	};
+
+	/*
+	 * The SP's two signal lines to the AP (stock gpio_keys: sp_alarm_ap on gpio0 and sp_buzz_ap on
+	 * gpio4, active low, 15 ms debounce, wake-up keys). Their codes 249 and 250 have no name in
+	 * input-event-codes.h. Pads as stock leaves them: gpio0 pulled up, gpio4 without a pull.
+	 */
+	gpio-keys {
+		compatible = "gpio-keys";
+		label = "gpio-keys";
+		pinctrl-0 = <&sp_keys_default>;
+		pinctrl-names = "default";
+
+		key-sp-alarm {
+			label = "sp_alarm_ap";
+			gpios = <&tlmm 0 GPIO_ACTIVE_LOW>;
+			linux,code = <249>;
+			linux,can-disable;
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+
+		key-sp-buzz {
+			label = "sp_buzz_ap";
+			gpios = <&tlmm 4 GPIO_ACTIVE_LOW>;
+			linux,code = <250>;
+			linux,can-disable;
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+	};
+
+	/*
+	 * Panel backlight: PM6125 LPG channel 0; stock drives it over 1..4095 (qcom,mdss-dsi-bl-min/max-level)
+	 * at a 100 us period (qcom,bl-pmic-pwm-period-usecs). The LPG cannot make 100 us: the nearest period at
+	 * or below it is 1533 cycles of 19.2 MHz (79.84 us, 9-bit, pre-divider 3), which the driver picks for
+	 * any request from 80 us up. The request is that period, so pwm-backlight's duty is a fraction of the
+	 * period the hardware runs (with 100 us, level 3072 gave 75 us of a 79.84 us period, 94 %).
+	 */
+	backlight: backlight {
+		compatible = "pwm-backlight";
+		pwms = <&pm6125_lpg 0 79844>;
+		brightness-levels = <0 4095>;
+		num-interpolated-steps = <4095>;
+		default-brightness-level = <3072>;
+	};
+
+	/*
+	 * panel vdd 2.8 V: the external LDO behind gpio85 (stock eldo1_gpio, regulator-fixed). ABL leaves it
+	 * on for the splash screen; boot-on keeps it on until msm runs the panel, so the console on
+	 * simple-framebuffer stays visible.
+	 */
+	panel_vdd_2p8: regulator-panel-vdd {
+		compatible = "regulator-fixed";
+		regulator-name = "eldo1";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		gpio = <&tlmm 85 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-boot-on;
+		pinctrl-names = "default";
+		pinctrl-0 = <&panel_vdd_en>;
+	};
+
+	/* The SM6115 GCC has no RX_SYMBOL_1 gate; khaje's lane-1 symbol clock is left running by the bootloader */
+	ufs_rx_sym1_dummy: ufs-rx-sym1-dummy {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <0>;
+	};
+
+	/*
+	 * One controller: peripheral while the micro-USB cable is in, host for the USB2514 hub + AX88772E
+	 * LAN once it is out. TLMM gpio89 (stock pinctrl vbus_int_default) reads low with the cable in, so
+	 * it serves as an active-low ID line: cable in = ID high = EXTCON_USB, cable out = ID low =
+	 * EXTCON_USB_HOST.
+	 */
+	usb_id: usb-id {
+		compatible = "linux,extcon-usb-gpio";
+		id-gpios = <&tlmm 89 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&usb_id_default>;
+	};
+
+	/* With the arm PMU driver bound, a CPU that stays busy for about a second hangs the SoC and TZ resets it (PS_HOLD) */
+	/delete-node/ pmu;
+
+	/*
+	 * Temperatures and throttling: TSENS with the CPU sensors of the stock thermal zones. cpu-1-* sit on
+	 * the gold cores, cpuss-0 and cpuss-1 next to the gold cluster and cpuss-2 next to the silver one.
+	 * Each zone caps its cluster's frequency through the cpufreq cooling device of the policy CPU (cpu0
+	 * silver, cpu6 = cpu@102 gold; cpu4/cpu5 are fused off) from 85 C, harder from 95 C, and shuts the
+	 * system down at 115 C. Stock caps the frequency at 95 C (PMIC die zone, cpufreq cooling), isolates
+	 * gold cores at 110 C and has a reset-monitor trip at 115 C; it also has the OSM LMh limiter, which
+	 * this kernel does not drive. The step_wise governor lowers the cap one OPP per 250 ms poll while
+	 * the temperature rises above a trip and raises it again while it falls below. Root can write the
+	 * trip temperatures (thermal_of trips are writable in 6.18). sm6115.dtsi's zones go: their passive
+	 * trips and cooling maps are bengal's, and cpu4/cpu5 do not exist on this part.
+	 * The GPU zone is the stock one: TSENS sensor 15, the GPU's devfreq cooling device from 95 C (stock
+	 * gpu-trip), and the same critical trip as the CPU zones.
+	 */
+	thermal-zones {
+		/delete-node/ mapss-thermal;
+		/delete-node/ cdsp-hvx-thermal;
+		/delete-node/ wlan-thermal;
+		/delete-node/ camera-thermal;
+		/delete-node/ video-thermal;
+		/delete-node/ modem1-thermal;
+		/delete-node/ cpu4-thermal;
+		/delete-node/ cpu5-thermal;
+		/delete-node/ cpu6-thermal;
+		/delete-node/ cpu7-thermal;
+		/delete-node/ cpu45-thermal;
+		/delete-node/ cpu67-thermal;
+		/delete-node/ cpu0123-thermal;
+		/delete-node/ modem0-thermal;
+		/delete-node/ display-thermal;
+		/delete-node/ gpu-thermal;
+
+		cpu-1-0-thermal {
+			polling-delay-passive = <250>;
+			polling-delay = <0>;
+			thermal-sensors = <&tsens0 6>;
+
+			trips {
+				cpu_1_0_alert0: trip-point0 {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpu_1_0_alert1: trip-point1 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpu_1_0_crit: critical {
+					temperature = <115000>;
+					hysteresis = <1000>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu_1_0_alert0>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+
+				map1 {
+					trip = <&cpu_1_0_alert1>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpu-1-1-thermal {
+			polling-delay-passive = <250>;
+			polling-delay = <0>;
+			thermal-sensors = <&tsens0 7>;
+
+			trips {
+				cpu_1_1_alert0: trip-point0 {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpu_1_1_alert1: trip-point1 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpu_1_1_crit: critical {
+					temperature = <115000>;
+					hysteresis = <1000>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu_1_1_alert0>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+
+				map1 {
+					trip = <&cpu_1_1_alert1>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpu-1-2-thermal {
+			polling-delay-passive = <250>;
+			polling-delay = <0>;
+			thermal-sensors = <&tsens0 8>;
+
+			trips {
+				cpu_1_2_alert0: trip-point0 {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpu_1_2_alert1: trip-point1 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpu_1_2_crit: critical {
+					temperature = <115000>;
+					hysteresis = <1000>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu_1_2_alert0>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+
+				map1 {
+					trip = <&cpu_1_2_alert1>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpu-1-3-thermal {
+			polling-delay-passive = <250>;
+			polling-delay = <0>;
+			thermal-sensors = <&tsens0 9>;
+
+			trips {
+				cpu_1_3_alert0: trip-point0 {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpu_1_3_alert1: trip-point1 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpu_1_3_crit: critical {
+					temperature = <115000>;
+					hysteresis = <1000>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpu_1_3_alert0>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+
+				map1 {
+					trip = <&cpu_1_3_alert1>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpuss-0-thermal {
+			polling-delay-passive = <250>;
+			polling-delay = <0>;
+			thermal-sensors = <&tsens0 10>;
+
+			trips {
+				cpuss_0_alert0: trip-point0 {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpuss_0_alert1: trip-point1 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpuss_0_crit: critical {
+					temperature = <115000>;
+					hysteresis = <1000>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpuss_0_alert0>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+
+				map1 {
+					trip = <&cpuss_0_alert1>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpuss-1-thermal {
+			polling-delay-passive = <250>;
+			polling-delay = <0>;
+			thermal-sensors = <&tsens0 11>;
+
+			trips {
+				cpuss_1_alert0: trip-point0 {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpuss_1_alert1: trip-point1 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpuss_1_crit: critical {
+					temperature = <115000>;
+					hysteresis = <1000>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpuss_1_alert0>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+
+				map1 {
+					trip = <&cpuss_1_alert1>;
+					cooling-device = <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		cpuss-2-thermal {
+			polling-delay-passive = <250>;
+			polling-delay = <0>;
+			thermal-sensors = <&tsens0 12>;
+
+			trips {
+				cpuss_2_alert0: trip-point0 {
+					temperature = <85000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpuss_2_alert1: trip-point1 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				cpuss_2_crit: critical {
+					temperature = <115000>;
+					hysteresis = <1000>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&cpuss_2_alert0>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+
+				map1 {
+					trip = <&cpuss_2_alert1>;
+					cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+
+		gpu-thermal {
+			polling-delay-passive = <250>;
+			polling-delay = <0>;
+			thermal-sensors = <&tsens0 15>;
+
+			trips {
+				gpu_alert0: trip-point0 {
+					temperature = <95000>;
+					hysteresis = <2000>;
+					type = "passive";
+				};
+
+				gpu_crit: critical {
+					temperature = <115000>;
+					hysteresis = <1000>;
+					type = "critical";
+				};
+			};
+
+			cooling-maps {
+				map0 {
+					trip = <&gpu_alert0>;
+					cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
+				};
+			};
+		};
+	};
+};
+
+/*
+ * Reserved memory: the static regions of the stock DT. Bengal's IPA, GPU and video regions sit
+ * elsewhere on khaje, its ADSP region is 30 MiB instead of 40 MiB (40 MiB would run into the IPA
+ * region at 0x55600000), and 0x51400000-0x518fffff, bengal's video region, is free RAM in the stock
+ * map. Stock allocates the 2 MiB rmtfs buffer dynamically (qcom,sharedmem-uio, client 1, shared with
+ * the modem and the NAV VM); the upstream sm6115 rmtfs_mem region (2 MiB at 0x89b01000, the same
+ * client and VMs) takes its place, in RAM that the stock map leaves free.
+ */
+/delete-node/ &pil_video_mem;
+/delete-node/ &pil_ipa_fw_mem;
+/delete-node/ &pil_ipa_gsi_mem;
+/delete-node/ &pil_gpu_mem;
+
+/* board crystals (stock xo_board, sleep_clk): RPM clocks derive from the XO, the APSS watchdog counts the sleep clock */
+&xo_board {
+	clock-frequency = <19200000>;
+};
+
+&sleep_clk {
+	clock-frequency = <32764>;
+};
+
+&pil_adsp_mem {
+	reg = <0x0 0x53800000 0x0 0x1e00000>;
+};
+
+&reserved_memory {
+	pil_ipa_fw_mem: memory@55600000 {
+		reg = <0x0 0x55600000 0x0 0x10000>;
+		no-map;
+	};
+
+	pil_ipa_gsi_mem: memory@55610000 {
+		reg = <0x0 0x55610000 0x0 0x5000>;
+		no-map;
+	};
+
+	pil_gpu_mem: memory@55615000 {
+		reg = <0x0 0x55615000 0x0 0x2000>;
+		no-map;
+	};
+
+	video_mem: memory@55617000 {
+		reg = <0x0 0x55617000 0x0 0x700000>;
+		no-map;
+	};
+};
+
+/*
+ * CPUs: ABL marks cpu@100 and cpu@101 status = "fail" (fused off on this part; stock Android also runs
+ * six CPUs), so they get no CPU power domain: an unused one would hold the gold cluster domain on, with
+ * pd_ignore_unused (slot b's command line) for good.
+ */
+&cpu4 {
+	/delete-property/ power-domains;
+	/delete-property/ power-domain-names;
+};
+
+&cpu5 {
+	/delete-property/ power-domains;
+	/delete-property/ power-domain-names;
+};
+
+/delete-node/ &cpu_pd4;
+/delete-node/ &cpu_pd5;
+
+/* the policy CPUs (silver cpu0, gold cpu6 = cpu@102) are the cooling devices of the thermal zones */
+&cpu0 {
+	#cooling-cells = <2>;
+};
+
+&cpu6 {
+	#cooling-cells = <2>;
+};
+
+/*
+ * CPU idle, PSCI OS-initiated: per-CPU power collapse, then the cluster's L2 power collapse, then the
+ * CCI power collapse. Values from the stock DT. Stock also lists CCI retention (0x42000043), which the
+ * firmware refuses (aupad-linux patch 0017), and has none of bengal's cluster GDHS states. The kernel
+ * parameter cpuidle.default_off=1 keeps every state but WFI disabled.
+ */
+/delete-node/ &cluster_0_sleep_0;
+/delete-node/ &cluster_1_sleep_0;
+
+&little_cpu_sleep_0 {
+	idle-state-name = "silver-pc";
+	arm,psci-suspend-param = <0x40000003>;
+	entry-latency-us = <297>;
+	exit-latency-us = <324>;
+	min-residency-us = <1110>;
+};
+
+&big_cpu_sleep_0 {
+	idle-state-name = "gold-pc";
+	arm,psci-suspend-param = <0x40000003>;
+	entry-latency-us = <290>;
+	exit-latency-us = <376>;
+	min-residency-us = <1182>;
+};
+
+&cluster_0_sleep_1 {
+	arm,psci-suspend-param = <0x41000043>;
+	entry-latency-us = <640>;
+	exit-latency-us = <1664>;
+	min-residency-us = <8094>;
+};
+
+&cluster_1_sleep_1 {
+	arm,psci-suspend-param = <0x41000043>;
+	entry-latency-us = <800>;
+	exit-latency-us = <2118>;
+	min-residency-us = <7376>;
+};
+
+&{/cpus/domain-idle-states} {
+	cci_sleep: cci-sleep {
+		compatible = "domain-idle-state";
+		arm,psci-suspend-param = <0x42000343>;
+		entry-latency-us = <10831>;
+		exit-latency-us = <4506>;
+		min-residency-us = <15338>;
+	};
+};
+
+&cluster_0_pd {
+	power-domains = <&cci_pd>;
+	domain-idle-states = <&cluster_0_sleep_1>;
+};
+
+&cluster_1_pd {
+	power-domains = <&cci_pd>;
+	domain-idle-states = <&cluster_1_sleep_1>;
+};
+
+&{/psci} {
+	cci_pd: power-domain-cci {
+		#power-domain-cells = <0>;
+		domain-idle-states = <&cci_sleep>;
+	};
+};
+
+/* Reboot reasons for ABL: the stock restart-reason cookie in IMEM */
+&soc {
+	imem@c125000 {
+		compatible = "syscon", "simple-mfd";
+		reg = <0x0 0x0c125000 0x0 0x1000>;
+
+		reboot-mode {
+			compatible = "syscon-reboot-mode";
+			offset = <0x65c>;
+			mode-normal = <0x77665501>;
+			mode-bootloader = <0x77665500>;
+			mode-recovery = <0x77665502>;
+		};
+	};
+};
+
+/*
+ * No gpio-reserved-ranges: the stock kernel's debugfs dump reads all 113 GPIOs and ufs_reset without
+ * a fault. (The 6.1 port reserved 22-23 and 28-33, which made the red LED on gpio31 fail with -EINVAL.)
+ */
+&tlmm {
+	/*
+	 * Line names: the stock DT's name for each line it gives a role (quec_gpio, gpio_keys,
+	 * sunmi,common-config, camera, panel, touch, LEDs, expanders), empty for the rest; 113 is ufs_reset.
+	 */
+	gpio-line-names = "sp_alarm_ap", "ap-sp-rst-n", "", "",	/* 0-3 */
+			  "sp_buzz_ap", "ap-sp-wake-n", "", "",	/* 4-7 */
+			  "", "", "", "",	/* 8-11 */
+			  "", "", "hub-en", "",	/* 12-15 */
+			  "", "", "cam0-reset", "cam1-reset",	/* 16-19 */
+			  "", "", "", "",	/* 20-23 */
+			  "dongleio1", "pm8008-int", "pm8008-reset", "dongleio2",	/* 24-27 */
+			  "", "", "", "led-red",	/* 28-31 */
+			  "", "", "", "",	/* 32-35 */
+			  "", "", "", "",	/* 36-39 */
+			  "", "", "", "",	/* 40-43 */
+			  "up-vdd-en", "", "", "",	/* 44-47 */
+			  "", "ex1-reset", "led-yellow", "",	/* 48-51 */
+			  "rs232-pwr", "", "", "",	/* 52-55 */
+			  "", "", "", "",	/* 56-59 */
+			  "ex3-reset", "", "", "",	/* 60-63 */
+			  "", "panel-boost-en", "ex1-int", "ex3-int",	/* 64-67 */
+			  "ex2-reset", "", "", "led-green",	/* 68-71 */
+			  "", "", "", "",	/* 72-75 */
+			  "", "", "", "",	/* 76-79 */
+			  "ts-int", "", "panel-reset", "i2c-gpio-sda",	/* 80-83 */
+			  "i2c-gpio-scl", "panel-vdd-en", "ts-reset", "bt-sw-ctrl",	/* 84-87 */
+			  "", "usb-id", "", "",	/* 88-91 */
+			  "wcd-reset", "ex2-int", "", "",	/* 92-95 */
+			  "", "", "", "",	/* 96-99 */
+			  "", "", "iml7525-en", "",	/* 100-103 */
+			  "", "", "led-camera", "spkr-amp-en",	/* 104-107 */
+			  "pmt-pwr-en", "", "", "",	/* 108-111 */
+			  "", "";	/* 112-113 */
+	/*
+	 * the board control lines (board_ctrl_default below): pin configuration only, since the TLMM claims
+	 * its own state before it has registered its functions; the pins are in function 0, gpio, at boot
+	 * (debugfs gpio: gpio24, 27, 52, 108 func0)
+	 */
+	pinctrl-0 = <&board_ctrl_default>;
+	pinctrl-names = "default";
+
+	/* panel pins: stock sde_dsi_active (reset), sde_te_active (TE); the boost and vdd enables as ABL leaves them */
+	panel_reset_active: panel-reset-active-state {
+		pins = "gpio82";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	panel_te_active: panel-te-active-state {
+		pins = "gpio81";
+		function = "mdp_vsync";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	panel_boost_en: panel-boost-en-state {
+		pins = "gpio65";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+	};
+
+	panel_vdd_en: panel-vdd-en-state {
+		pins = "gpio85";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	/* touch: stock ts_int_active, ts_reset_active */
+	ts_int_active: ts-int-active-state {
+		pins = "gpio80";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+	};
+
+	ts_reset_active: ts-reset-active-state {
+		pins = "gpio86";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+	};
+
+	/*
+	 * Board control lines (stock quec_gpio, sunmi,common-config dongleio1/2), held at the state the stock
+	 * kernel leaves them in after boot (debugfs gpio of the stock system): every enable high, the dongle inputs
+	 * pulled up. quec_gpio's own pinctrl (quectel_gpio_active) gives gpio1, 44, 52 and 108 8 mA with a
+	 * pull-up; gpio5 and gpio14 keep 2 mA, gpio5 without a pull.
+	 *   rs232-pwr (gpio52), pmt-pwr-en (gpio108): free lines, set from userspace (gpioset)
+	 *   hub-en (gpio14): hog, powers the onboard USB2514 hub (LAN behind it); the micro-USB link
+	 *     works with it high
+	 *   ap-sp-rst-n (gpio1), ap-sp-wake-n (gpio5), up-vdd-en (gpio44): the secure processor's reset,
+	 *     wake and supply; hogs, so nothing in userspace can request (and toggle) them
+	 */
+	board_ctrl_default: board-ctrl-default-state {
+		pwr-en-pins {
+			pins = "gpio1", "gpio44", "gpio52", "gpio108";
+			drive-strength = <8>;
+			bias-pull-up;
+			output-high;
+		};
+
+		sp-wake-pins {
+			pins = "gpio5";
+			drive-strength = <2>;
+			bias-disable;
+			output-high;
+		};
+
+		hub-en-pins {
+			pins = "gpio14";
+			drive-strength = <2>;
+			bias-pull-up;
+			output-high;
+		};
+
+		dongle-io-pins {
+			pins = "gpio24", "gpio27";
+			drive-strength = <16>;
+			bias-pull-up;
+			input-enable;
+		};
+	};
+
+	hub-en-hog {
+		gpio-hog;
+		gpios = <14 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "hub-en";
+	};
+
+	ap-sp-rst-n-hog {
+		gpio-hog;
+		gpios = <1 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "ap-sp-rst-n";
+	};
+
+	ap-sp-wake-n-hog {
+		gpio-hog;
+		gpios = <5 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "ap-sp-wake-n";
+	};
+
+	up-vdd-en-hog {
+		gpio-hog;
+		gpios = <44 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "up-vdd-en";
+	};
+
+	/* gpio-keys pads (stock: gpio0 2 mA pulled up, gpio4 2 mA without a pull) */
+	sp_keys_default: sp-keys-default-state {
+		alarm-pins {
+			pins = "gpio0";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		buzz-pins {
+			pins = "gpio4";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	/*
+	 * 2-wire UARTs: stock qupv3_se0/se1/se5_2uart_active (2 mA, no pull) while the port is open,
+	 * _sleep (gpio, 2 mA, pulled down) while it is closed
+	 */
+	uart0_default: uart0-default-state {
+		pins = "gpio2", "gpio3";
+		function = "qup0";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	uart0_sleep: uart0-sleep-state {
+		pins = "gpio2", "gpio3";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	uart1_default: uart1-default-state {
+		pins = "gpio69", "gpio70";
+		function = "qup1";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	uart1_sleep: uart1-sleep-state {
+		pins = "gpio69", "gpio70";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	uart5_default: uart5-default-state {
+		pins = "gpio16", "gpio17";
+		function = "qup5";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	uart5_sleep: uart5-sleep-state {
+		pins = "gpio16", "gpio17";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	/*
+	 * Bluetooth UART on QUP SE3 (stock qupv3_se3_4uart active state: CTS, RTS, TX, RX on gpio8-11,
+	 * function qup3, 2 mA; RTS pulled down, TX pulled up)
+	 */
+	uart3_default: uart3-default-state {
+		cts-pins {
+			pins = "gpio8";
+			function = "qup3";
+			drive-strength = <2>;
+			bias-disable;
+		};
+
+		rts-pins {
+			pins = "gpio9";
+			function = "qup3";
+			drive-strength = <2>;
+			bias-pull-down;
+		};
+
+		tx-pins {
+			pins = "gpio10";
+			function = "qup3";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		rx-pins {
+			pins = "gpio11";
+			function = "qup3";
+			drive-strength = <2>;
+			bias-disable;
+		};
+	};
+
+	usb_id_default: usb-id-default-state {
+		pins = "gpio89";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	/* audio codec reset (stock wcd937x_reset_active: gpio92, 16 mA) */
+	wcd_reset_default: wcd-reset-default-state {
+		pins = "gpio92";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-disable;
+	};
+
+	/* speaker amplifier enable (stock qcom,msm-spk-ext-pa = gpio107): the pad as stock leaves it, since
+	 * the stock machine driver requests the line without pinctrl (measured: 2 mA, pull-down). An eGPIO
+	 * pad: the TLMM drives it only with the control register's bit 12 set (patch/apply-tlmm-khaje.py) */
+	spkr_amp_en_default: spkr-amp-en-default-state {
+		pins = "gpio107";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	/* camera pins: stock cci0_active, cci1_active (2 mA, pull-up), cam_sensor_mclk0_active (8 mA),
+	 * cam_sensor_rear0_reset_active, pm8008_active (reset, pull-up), pm8008_interrupt, i2c_gpio_default */
+	cci0_default: cci0-default-state {
+		pins = "gpio22", "gpio23";
+		function = "cci_i2c";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	cci1_default: cci1-default-state {
+		pins = "gpio29", "gpio30";
+		function = "cci_i2c";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	cam0_mclk_default: cam0-mclk-default-state {
+		pins = "gpio20";
+		function = "cam_mclk";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	cam0_reset_default: cam0-reset-default-state {
+		pins = "gpio18";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	/* stock cam_sensor_mclk1_active (8 mA), cam_sensor_rear1_reset_active */
+	cam1_mclk_default: cam1-mclk-default-state {
+		pins = "gpio21";
+		function = "cam_mclk";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	cam1_reset_default: cam1-reset-default-state {
+		pins = "gpio19";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	pm8008_default: pm8008-default-state {
+		reset-pins {
+			pins = "gpio26";
+			function = "gpio";
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		int-pins {
+			pins = "gpio25";
+			function = "gpio";
+			bias-disable;
+		};
+	};
+
+	i2c_gpio_default: i2c-gpio-default-state {
+		pins = "gpio83", "gpio84";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-pull-up;
+	};
+};
+
+/*
+ * UFS: khaje's host has two lanes and a QMP v4 PHY (stock lanes-per-direction = 2,
+ * qcom,ufs-phy-qmp-v4-khaje), which the SM8150 PHY tables drive (the 6.1 port: PHISON 28.7 GB at
+ * about 500 MB/s). The host keeps the clocks of the 6.1 port, with rx_lane1_sync_clk instead of
+ * bengal's ICE clock; inline crypto is off in the kernel config (CONFIG_SCSI_UFS_CRYPTO=n).
+ */
+&ufs_mem_hc {
+	lanes-per-direction = <2>;
+	clocks = <&gcc GCC_UFS_PHY_AXI_CLK>,
+		 <&gcc GCC_SYS_NOC_UFS_PHY_AXI_CLK>,
+		 <&gcc GCC_UFS_PHY_AHB_CLK>,
+		 <&gcc GCC_UFS_PHY_UNIPRO_CORE_CLK>,
+		 <&rpmcc RPM_SMD_XO_CLK_SRC>,
+		 <&gcc GCC_UFS_PHY_TX_SYMBOL_0_CLK>,
+		 <&gcc GCC_UFS_PHY_RX_SYMBOL_0_CLK>,
+		 <&ufs_rx_sym1_dummy>;
+	clock-names = "core_clk",
+		      "bus_aggr_clk",
+		      "iface_clk",
+		      "core_clk_unipro",
+		      "ref_clk",
+		      "tx_lane0_sync_clk",
+		      "rx_lane0_sync_clk",
+		      "rx_lane1_sync_clk";
+	/* min == max at the boot rate: devfreq scale-down/up between rates hangs the SoC under load */
+	freq-table-hz = <200000000 200000000>,
+			<0 0>,
+			<0 0>,
+			<150000000 150000000>,
+			<0 0>,
+			<0 0>,
+			<0 0>,
+			<0 0>;
+	status = "okay";
+};
+
+&ufs_mem_phy {
+	compatible = "qcom,sm8150-qmp-ufs-phy";
+	/* qref is the device's reference clock: with it off every UFS command times out */
+	clocks = <&rpmcc RPM_SMD_XO_CLK_SRC>,
+		 <&gcc GCC_UFS_PHY_PHY_AUX_CLK>,
+		 <&gcc GCC_UFS_CLKREF_CLK>;
+	clock-names = "ref",
+		      "ref_aux",
+		      "qref";
+	status = "okay";
+};
+
+/* khaje uses a Synopsys femto HS PHY (stock qcom,usb-hsphy-snps-femto), not QUSB2 */
+&usb_hsphy {
+	compatible = "qcom,usb-snps-femto-v2-phy";
+	reg = <0x0 0x01613000 0x0 0x110>;
+	clocks = <&rpmcc RPM_SMD_XO_CLK_SRC>;
+	clock-names = "ref";
+	/delete-property/ nvmem-cells;
+	status = "okay";
+};
+
+&usb {
+	/* not reset at probe, as on 6.1: GCC_USB30_PRIM_BCR is not verified on khaje */
+	/delete-property/ resets;
+	/* no SS PHY (stock ssphy disabled, maximum-speed high-speed): UTMI clocks the pipe */
+	qcom,select-utmi-as-pipe-clk;
+	extcon = <&usb_id>, <&usb_id>;
+	status = "okay";
+};
+
+/* usb-role-switch would make dwc3 ignore the extcon */
+&usb_dwc3 {
+	/delete-property/ usb-role-switch;
+	phys = <&usb_hsphy>;
+	phy-names = "usb2-phy";
+	maximum-speed = "high-speed";
+	dr_mode = "otg";
+	extcon = <&usb_id>;
+};
+
+/*
+ * GCC: SM6115's, except for khaje's PLL types (patch/apply-gcc-khaje.py, stock qcom,khaje-gcc): GPLL0,
+ * 3, 4, 6 and 7 are Lucid PLLs the firmware sets up, GPLL8, 10 and 11 Lucid PLLs and GPLL9 a Zonda PLL
+ * that the probe configures; GPLL9 feeds the camera MCLKs.
+ */
+&gcc {
+	compatible = "qcom,khaje-gcc", "qcom,gcc-sm6115";
+};
+
+/*
+ * GPU: Adreno 610 v2 (stock qcom,chipid 0x6010001; msm knows the A610 as 610.0) with the GMU wrapper,
+ * its own SMMU and khaje's clock controller (patch/gpucc-khaje.c, stock qcom,khaje-gpucc).
+ *
+ * Frequencies and corners are the stock ones: each OPP is a rate of the stock qcom,gpu-pwrlevel-bins
+ * with the VDD_CX corner the stock GPU clock controller votes for it (its qcom,level in the stock
+ * table), and the DDR bandwidth of its qcom,bus-freq level in qcom,bus-table-ddr (kB/s). The device's
+ * speed-bin fuse reads 235 (0xeb), which allows 320 to 1114.8 MHz. opp-supported-hw bits follow
+ * patch/apply-adreno-khaje.py: fuse 0 bit 0, 157 bit 3, 127 bit 4, 235 bit 5, 216 bit 6. Two stock rates
+ * are left out: 1260 MHz of fuse 0, whose stock corner (super turbo) the RPM power domains here do
+ * not have, and 745 MHz of fuse 157, which the stock clock controller has no rate for.
+ *
+ * The clock controller votes VDD_MX SVS while it is runtime-active, which its critical AHB clock keeps
+ * it from boot on (as qcm2290's does): the vote stays when the GPU is off. The stock driver votes MX
+ * with the PLL rate only, SVS above 1.8 GHz (GPU above 900 MHz).
+ *
+ * The zap shader is the device's own (signed for it) and comes with the rootfs (rootfs/config.sh,
+ * FIRMWARE_DIR); msm starts the GPU on the first open from userspace (patch/apply-adreno-khaje.py).
+ */
+&gpucc {
+	compatible = "qcom,khaje-gpucc";
+	power-domains = <&rpmpd SM6115_VDDMX>;
+	required-opps = <&rpmpd_opp_svs>;
+};
+
+&gpu {
+	interconnects = <&bimc MASTER_GRAPHICS_3D RPM_ALWAYS_TAG
+			 &bimc SLAVE_EBI_CH0 RPM_ALWAYS_TAG>;
+	interconnect-names = "gfx-mem";
+	status = "okay";
+
+	zap-shader {
+		firmware-name = "qcom/sm6225/toss-front2/a610_zap.mdt";
+	};
+};
+
+&gpu_opp_table {
+	/delete-node/ opp-320000000;
+	/delete-node/ opp-465000000;
+	/delete-node/ opp-600000000;
+	/delete-node/ opp-745000000;
+	/delete-node/ opp-820000000;
+	/delete-node/ opp-900000000;
+	/delete-node/ opp-950000000;
+	/delete-node/ opp-980000000;
+
+	opp-320000000 {
+		opp-hz = /bits/ 64 <320000000>;
+		required-opps = <&rpmpd_opp_low_svs>;
+		opp-peak-kBps = <4273437>;
+		opp-supported-hw = <0x79>;
+	};
+
+	opp-465000000 {
+		opp-hz = /bits/ 64 <465000000>;
+		required-opps = <&rpmpd_opp_svs>;
+		opp-peak-kBps = <6000000>;
+		opp-supported-hw = <0x79>;
+	};
+
+	opp-600000000 {
+		opp-hz = /bits/ 64 <600000000>;
+		required-opps = <&rpmpd_opp_svs_plus>;
+		opp-peak-kBps = <7945312>;
+		opp-supported-hw = <0x79>;
+	};
+
+	opp-785000000 {
+		opp-hz = /bits/ 64 <785000000>;
+		required-opps = <&rpmpd_opp_nom>;
+		opp-peak-kBps = <12148437>;
+		opp-supported-hw = <0x61>;
+	};
+
+	opp-1025000000 {
+		opp-hz = /bits/ 64 <1025000000>;
+		required-opps = <&rpmpd_opp_turbo>;
+		opp-peak-kBps = <14093750>;
+		opp-supported-hw = <0x61>;
+	};
+
+	opp-1114800000 {
+		opp-hz = /bits/ 64 <1114800000>;
+		required-opps = <&rpmpd_opp_turbo_plus>;
+		opp-peak-kBps = <16343750>;
+		opp-supported-hw = <0x21>;
+	};
+};
+
+/*
+ * Off for the bring-up, on with their peripheral: crypto waits for its user. The PM6125 blocks from
+ * pm6125.dtsi (GPIOs, ADC, temperature alarm) wait too: the kernel touches the PMIC only through the
+ * arbiter and the backlight PWM. The LPASS LPI pins are on with audio (below).
+ */
+&cryptobam {
+	status = "disabled";
+};
+
+&crypto {
+	status = "disabled";
+};
+
+&pm6125_gpios {
+	status = "disabled";
+};
+
+&pm6125_adc {
+	status = "disabled";
+};
+
+&pm6125_temp {
+	status = "disabled";
+};
+
+/*
+ * Apps SMMU: the MDSS DMA needs it (msm without an IOMMU stops at "no IOMMU, bailing out"). The
+ * stream IDs of the enabled masters are the stock ones (UFS 0x100, USB 0x120, QUP 0xe3, MDSS
+ * 0x420/0x421). arm-smmu-qcom keeps the stream mappings the bootloader left valid (the splash
+ * scanout among them) in bypass, and the MDSS gets an identity default domain.
+ */
+&apps_smmu {
+	status = "okay";
+};
+
+/*
+ * RPM regulators of the display, fixed at the stock runtime voltages. The rails are shared (L4 and L18
+ * with the UFS and USB PHYs, L14 with the audio codec) and ABL leaves them on, so they stay always on: the
+ * kernel's vote replaces ABL's, and a display-only consumer must not switch them off.
+ */
+&rpm_requests {
+	regulators-0 {
+		compatible = "qcom,rpm-pm6125-regulators";
+
+		/* DSI PHY 0.88 V (stock vdda-0p9-supply, pm6125_l4 qcom,init-voltage) */
+		pm6125_l4: l4 {
+			regulator-min-microvolt = <880000>;
+			regulator-max-microvolt = <880000>;
+			regulator-always-on;
+		};
+
+		/* panel vddio (stock dsi_panel_pwr_supply vddio 1.8 V) */
+		pm6125_l14: l14 {
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			/* the stock load (WCD9370 buck 650 mA + panel vddio 62 mA) keeps the LDO in high-power mode */
+			regulator-allow-set-load;
+			regulator-system-load = <712000>;
+			regulator-always-on;
+		};
+
+		/* DSI vdda 1.2 V (stock vdda-1p2-supply) */
+		pm6125_l18: l18 {
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-always-on;
+		};
+
+		/*
+		 * The WCN3988's rails, shared by its Bluetooth and Wi-Fi halves (stock bt_wcn3990 and icnss
+		 * supplies), at the stock runtime voltages. hci_qca votes a load on each (qca_vreg), which the
+		 * RPM turns into the LDO's high-power mode; ath10k only switches them. L8 is the Wi-Fi half's
+		 * alone. L9 also feeds the touch I2C
+		 * pull-ups (stock vcc_i2c) and the audio codec, which have no consumer here, so it stays on
+		 * when Bluetooth switches its rails off.
+		 */
+		pm6125_l8: l8 {		/* Wi-Fi vdd-0.8-cx-mx 0.64 V: stock icnss vdd-cx-mx (qcom,vdd-cx-mx-config) */
+			regulator-min-microvolt = <640000>;
+			regulator-max-microvolt = <640000>;
+			regulator-allow-set-load;
+		};
+
+		pm6125_l9: l9 {		/* vddio 1.8 V: stock qcom,bt-vdd-io */
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-allow-set-load;
+			/* the stock load: WCD9370 vddpx 20 mA + vdd-rxtx 10 mA */
+			regulator-system-load = <30000>;
+			regulator-always-on;
+		};
+
+		pm6125_l16: l16 {	/* vddxo 1.8 V: stock qcom,bt-vdd-xtal, icnss vdd-1.8-xo */
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-allow-set-load;
+		};
+
+		pm6125_l17: l17 {	/* vddrf 1.304 V: stock qcom,bt-vdd-core, icnss vdd-1.3-rfa */
+			regulator-min-microvolt = <1304000>;
+			regulator-max-microvolt = <1304000>;
+			regulator-allow-set-load;
+		};
+
+		pm6125_l23: l23 {	/* vddch0 3.2 V: stock qcom,bt-vdd-pa, icnss vdd-3.3-ch0 */
+			regulator-min-microvolt = <3200000>;
+			regulator-max-microvolt = <3200000>;
+			regulator-allow-set-load;
+		};
+
+		/*
+		 * The camera PMIC's inputs (stock pm8008-regulator vdd_l1_l2-supply pm6125_s6, vdd_l7-supply
+		 * pm6125_s7), at their stock qcom,init-voltage. The SMPS also feed other PM6125 rails, so they
+		 * stay on.
+		 */
+		pm6125_s6: s6 {
+			regulator-min-microvolt = <1352000>;
+			regulator-max-microvolt = <1352000>;
+			regulator-always-on;
+		};
+
+		pm6125_s7: s7 {
+			regulator-min-microvolt = <2040000>;
+			regulator-max-microvolt = <2040000>;
+			regulator-always-on;
+		};
+	};
+};
+
+/*
+ * Display. The MDSS reports DPU 6.10 (0x600a0000, read from the running splash), between bengal's 6.3
+ * and SM6375's 6.9; the block layout and the stock QoS and bandwidth values (qcom,sde-*) are bengal's,
+ * so the DPU stays qcom,sm6115-dpu (6.9 only adds a DSC block the panel does not use). The DSI host
+ * reports 2.4.1, which the driver reads at runtime. Clock controller and PHY differ from bengal:
+ * stock qcom,khaje-dispcc has SM6375's register offsets, PLL configuration and GDSC (0x5f01004), and the
+ * stock PHY is qcom,dsi-phy-v4.1 with its PLL at 0x5e94900 and a 0.88 V supply, SM6375's 7 nm PHY.
+ * The clock IDs below are SM6375's (dt-bindings/clock/qcom,sm6375-dispcc.h), as numbers because that
+ * header and the SM6115 one sm6115.dtsi uses define the same names.
+ */
+#define SM6375_DISP_CC_MDSS_AHB_CLK		1
+#define SM6375_DISP_CC_MDSS_BYTE0_CLK		3
+#define SM6375_DISP_CC_MDSS_BYTE0_CLK_SRC	4
+#define SM6375_DISP_CC_MDSS_BYTE0_INTF_CLK	6
+#define SM6375_DISP_CC_MDSS_ESC0_CLK		7
+#define SM6375_DISP_CC_MDSS_MDP_CLK		9
+#define SM6375_DISP_CC_MDSS_MDP_LUT_CLK		11
+#define SM6375_DISP_CC_MDSS_PCLK0_CLK		13
+#define SM6375_DISP_CC_MDSS_PCLK0_CLK_SRC	14
+#define SM6375_DISP_CC_MDSS_ROT_CLK		15
+#define SM6375_DISP_CC_MDSS_VSYNC_CLK		19
+#define SM6375_MDSS_GDSC			0
+
+/* stock dispcc parents: XO and gcc_disp_gpll0_div_clk_src (the 300 MHz source of its tables) */
+&dispcc {
+	compatible = "qcom,sm6375-dispcc";
+	clocks = <&rpmcc RPM_SMD_XO_CLK_SRC>,
+		 <&gcc GCC_DISP_GPLL0_DIV_CLK_SRC>,
+		 <&mdss_dsi0_phy DSI_BYTE_PLL_CLK>,
+		 <&mdss_dsi0_phy DSI_PIXEL_PLL_CLK>;
+	status = "okay";
+};
+
+&mdss {
+	power-domains = <&dispcc SM6375_MDSS_GDSC>;
+	clocks = <&gcc GCC_DISP_AHB_CLK>,
+		 <&gcc GCC_DISP_HF_AXI_CLK>,
+		 <&dispcc SM6375_DISP_CC_MDSS_MDP_CLK>;
+	status = "okay";
+};
+
+&mdp {
+	clocks = <&gcc GCC_DISP_HF_AXI_CLK>,
+		 <&dispcc SM6375_DISP_CC_MDSS_AHB_CLK>,
+		 <&dispcc SM6375_DISP_CC_MDSS_MDP_CLK>,
+		 <&dispcc SM6375_DISP_CC_MDSS_MDP_LUT_CLK>,
+		 <&dispcc SM6375_DISP_CC_MDSS_ROT_CLK>,
+		 <&dispcc SM6375_DISP_CC_MDSS_VSYNC_CLK>;
+};
+
+/*
+ * The MDP clock rates of khaje's tables that come from GPLL0, with the corner each needs (stock
+ * dispcc-khaje rate_max per level); bengal's 192/256/307.2/384 MHz would round up to a rate above the
+ * corner they vote. The 373.5/470/560 MHz rates come from disp_cc_pll0, whose rate change fails while
+ * the PLL is off ("Lucid PLL latch failed", the DPU asks for its top rate at init); 300 MHz is over three
+ * times the 88.7 MHz pixel clock of the one panel.
+ */
+&mdp_opp_table {
+	/delete-node/ opp-192000000;
+	/delete-node/ opp-256000000;
+	/delete-node/ opp-307200000;
+	/delete-node/ opp-384000000;
+
+	opp-200000000 {
+		opp-hz = /bits/ 64 <200000000>;
+		required-opps = <&rpmpd_opp_low_svs>;
+	};
+
+	opp-300000000 {
+		opp-hz = /bits/ 64 <300000000>;
+		required-opps = <&rpmpd_opp_svs>;
+	};
+};
+
+&mdss_dsi0 {
+	clocks = <&dispcc SM6375_DISP_CC_MDSS_BYTE0_CLK>,
+		 <&dispcc SM6375_DISP_CC_MDSS_BYTE0_INTF_CLK>,
+		 <&dispcc SM6375_DISP_CC_MDSS_PCLK0_CLK>,
+		 <&dispcc SM6375_DISP_CC_MDSS_ESC0_CLK>,
+		 <&dispcc SM6375_DISP_CC_MDSS_AHB_CLK>,
+		 <&gcc GCC_DISP_HF_AXI_CLK>;
+	assigned-clocks = <&dispcc SM6375_DISP_CC_MDSS_BYTE0_CLK_SRC>,
+			  <&dispcc SM6375_DISP_CC_MDSS_PCLK0_CLK_SRC>;
+	vdda-supply = <&pm6125_l18>;
+	status = "okay";
+
+	/*
+	 * KD070D76, 800x1280 video mode on 4 lanes (stock qcom,mdss_dsi_kd070d76_720p_video): reset gpio82
+	 * (stock sequence high-low-high, so active low), 5 V boost gpio65 (qcom,5v-boost-gpio), TE on
+	 * gpio81 (unused in video mode), vddio 1.8 V and vdd 2.8 V (dsi_panel_pwr_supply_no_labibb)
+	 */
+	panel@0 {
+		compatible = "toss,kd070d76";
+		reg = <0>;
+
+		vddio-supply = <&pm6125_l14>;
+		vdd-supply = <&panel_vdd_2p8>;
+		reset-gpios = <&tlmm 82 GPIO_ACTIVE_LOW>;
+		boost-gpios = <&tlmm 65 GPIO_ACTIVE_HIGH>;
+		backlight = <&backlight>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&panel_reset_active &panel_te_active &panel_boost_en>;
+
+		port {
+			panel_in: endpoint {
+				remote-endpoint = <&mdss_dsi0_out>;
+			};
+		};
+	};
+};
+
+&mdss_dsi0_out {
+	data-lanes = <0 1 2 3>;
+	remote-endpoint = <&panel_in>;
+};
+
+&mdss_dsi0_phy {
+	compatible = "qcom,sm6375-dsi-phy-7nm";
+	reg = <0x0 0x05e94400 0x0 0x200>,
+	      <0x0 0x05e94600 0x0 0x280>,
+	      <0x0 0x05e94900 0x0 0x264>;
+	clocks = <&dispcc SM6375_DISP_CC_MDSS_AHB_CLK>,
+		 <&rpmcc RPM_SMD_XO_CLK_SRC>;
+	vdds-supply = <&pm6125_l4>;
+	status = "okay";
+};
+
+/* the backlight PWM: one LPG channel on the second PMIC SID (stock pm6125@1 qcom,pwms@b300) */
+&spmi_bus {
+	pmic@1 {
+		pm6125_lpg: pwm {
+			compatible = "qcom,pm6125-lpg";
+			#pwm-cells = <2>;
+		};
+	};
+};
+
+/*
+ * Touch: ILITEK ILI2130 at 0x41 on QUP SE2 (stock ilitek@41: irq gpio80 level low, reset gpio86 driven
+ * low to reset; vcc_i2c is pm6125_l9, which ABL leaves on). The chip keeps its firmware; the driver
+ * reads the resolution from it. Stock leaves the I2C pins without pulls.
+ */
+&qup_i2c2_default {
+	/delete-property/ bias-pull-up;
+	bias-disable;
+};
+
+/* QUP wrapper 0 and its GPI DMA (stock qupv3_0 and gpi_dma0, both on): SE2 runs in GPI mode when the
+ * firmware disabled its FIFO interface, and the driver then needs the DMA channels */
+&gpi_dma0 {
+	status = "okay";
+};
+
+&qupv3_id_0 {
+	status = "okay";
+};
+
+&i2c2 {
+	status = "okay";
+
+	touchscreen@41 {
+		compatible = "ilitek,ili2130";
+		reg = <0x41>;
+		interrupts-extended = <&tlmm 80 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 86 GPIO_ACTIVE_LOW>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&ts_int_active &ts_reset_active>;
+	};
+
+	/*
+	 * stock aw95016-ex2@20: RESETN gpio68, its interrupt output on gpio93 (not used: the driver is
+	 * GPIO only and the stock DT gives no line of it a consumer). Every line stays an input.
+	 */
+	gpio@20 {
+		compatible = "awinic,aw95016";
+		reg = <0x20>;
+		reset-gpios = <&tlmm 68 GPIO_ACTIVE_LOW>;
+		gpio-controller;
+		#gpio-cells = <2>;
+	};
+};
+
+/*
+ * Bluetooth: WCN3988 on QUP SE3 (stock bt_wcn3990 on qupv3_se3_4uart, ttyHS0). The stock HAL reads SoC
+ * id 0x40020150, an "Apache" WCN3988, and ships its apbtfw/apnv files. Power is the four rails and the
+ * power pulses hci_qca sends over the UART; gpio87 is the chip's SW_CTRL output (stock
+ * qcom,bt-sw-ctrl-gpio, read as an input), there is no BT_EN line. The rampatch and NVM come from the
+ * rootfs, so the kernel command line holds the binding back until it is mounted (hci_uart.qca_defer=1,
+ * patch/apply-hci-qca.py; tf2-bluetooth binds it). build.sh writes BT_ADDR of rootfs/config.sh
+ * into local-bd-address (the zeros here mean no address).
+ */
+&uart3 {
+	pinctrl-0 = <&uart3_default>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	bluetooth: bluetooth {
+		compatible = "qcom,wcn3988-bt";
+		vddio-supply = <&pm6125_l9>;
+		vddxo-supply = <&pm6125_l16>;
+		vddrf-supply = <&pm6125_l17>;
+		vddch0-supply = <&pm6125_l23>;
+		swctrl-gpios = <&tlmm 87 GPIO_ACTIVE_HIGH>;
+		max-speed = <3200000>;
+		local-bd-address = [00 00 00 00 00 00];
+	};
+};
+
+/*
+ * The other three UARTs, all 2-wire (stock qupv3_se0/se1/se5_2uart, qcom,msm-geni-serial-hs: ttyHS2,
+ * ttyHS1, ttyHS3). SE0 (gpio2/3) sits among the secure processor's lines (gpio0, 1, 4, 5) and is its
+ * UART; one of SE1 (gpio69/70) and SE5 (gpio16/17) is the RS-232 port behind rs232-pwr (gpio52), which
+ * neither the stock DT nor the pads say (closed, pulled down, every pad reads high with gpio52 high
+ * or low). They register as ttyHS2 (SE0), ttyHS3 (SE5) and ttyHS4 (SE1).
+ */
+&qupv3_id_0 {
+	uart0: serial@4a80000 {
+		compatible = "qcom,geni-uart";
+		reg = <0x0 0x04a80000 0x0 0x4000>;
+		interrupts-extended = <&intc GIC_SPI 327 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&gcc GCC_QUPV3_WRAP0_S0_CLK>;
+		clock-names = "se";
+		power-domains = <&rpmpd SM6115_VDDCX>;
+		operating-points-v2 = <&qup_opp_table>;
+		interconnects = <&clk_virt MASTER_QUP_CORE_0 RPM_ALWAYS_TAG
+				 &clk_virt SLAVE_QUP_CORE_0 RPM_ALWAYS_TAG>,
+				<&bimc MASTER_AMPSS_M0 RPM_ALWAYS_TAG
+				 &config_noc SLAVE_QUP_0 RPM_ALWAYS_TAG>;
+		interconnect-names = "qup-core",
+				     "qup-config";
+		pinctrl-0 = <&uart0_default>;
+		pinctrl-1 = <&uart0_sleep>;
+		pinctrl-names = "default", "sleep";
+	};
+
+	uart1: serial@4a84000 {
+		compatible = "qcom,geni-uart";
+		reg = <0x0 0x04a84000 0x0 0x4000>;
+		interrupts-extended = <&intc GIC_SPI 328 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&gcc GCC_QUPV3_WRAP0_S1_CLK>;
+		clock-names = "se";
+		power-domains = <&rpmpd SM6115_VDDCX>;
+		operating-points-v2 = <&qup_opp_table>;
+		interconnects = <&clk_virt MASTER_QUP_CORE_0 RPM_ALWAYS_TAG
+				 &clk_virt SLAVE_QUP_CORE_0 RPM_ALWAYS_TAG>,
+				<&bimc MASTER_AMPSS_M0 RPM_ALWAYS_TAG
+				 &config_noc SLAVE_QUP_0 RPM_ALWAYS_TAG>;
+		interconnect-names = "qup-core",
+				     "qup-config";
+		pinctrl-0 = <&uart1_default>;
+		pinctrl-1 = <&uart1_sleep>;
+		pinctrl-names = "default", "sleep";
+	};
+
+	uart5: serial@4a94000 {
+		compatible = "qcom,geni-uart";
+		reg = <0x0 0x04a94000 0x0 0x4000>;
+		interrupts-extended = <&intc GIC_SPI 332 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&gcc GCC_QUPV3_WRAP0_S5_CLK>;
+		clock-names = "se";
+		power-domains = <&rpmpd SM6115_VDDCX>;
+		operating-points-v2 = <&qup_opp_table>;
+		interconnects = <&clk_virt MASTER_QUP_CORE_0 RPM_ALWAYS_TAG
+				 &clk_virt SLAVE_QUP_CORE_0 RPM_ALWAYS_TAG>,
+				<&bimc MASTER_AMPSS_M0 RPM_ALWAYS_TAG
+				 &config_noc SLAVE_QUP_0 RPM_ALWAYS_TAG>;
+		interconnect-names = "qup-core",
+				     "qup-config";
+		pinctrl-0 = <&uart5_default>;
+		pinctrl-1 = <&uart5_sleep>;
+		pinctrl-names = "default", "sleep";
+	};
+};
+
+/*
+ * Power key and RESIN (stock qcom,power-on@800: pon_1 KPDPWR as KEY_POWER, pon_2 RESIN as
+ * KEY_VOLUMEDOWN, both pulled up, 15625 us debounce)
+ */
+&pon_pwrkey {
+	status = "okay";
+};
+
+&pon_resin {
+	linux,code = <KEY_VOLUMEDOWN>;
+	status = "okay";
+};
+
+/*
+ * Modem (MPSS). Its only job here is to host the Wi-Fi firmware: the WCN3988's WLAN half is driven by
+ * the WLAN protection domain that the modem starts (msm/modem/wlan_pd, from the in-kernel PD mapper's
+ * sm6115 table). The node, interrupts and the 105 MiB region are the same as the stock
+ * remoteproc-mss@6080000 (qcom,khaje-modem-pas, PAS id 4). The firmware is the device's own signed
+ * modem image and wlanmdsp.mbn from the rootfs (rootfs/config.sh FIRMWARE_DIR); rmtfs starts the
+ * modem once it serves the EFS partitions, read-only (rmtfs -r), and tqftpserv hands the modem
+ * wlanmdsp.mbn from the same directory. No SIM, no data call.
+ */
+&remoteproc_mpss {
+	firmware-name = "qcom/sm6225/toss-front2/modem.mdt";
+	status = "okay";
+};
+
+/*
+ * Wi-Fi: the WCN3988's WLAN half behind the SoC's WCSS (stock qcom,icnss@C800000: same registers,
+ * interrupts, SID 0x1a0 and 1 MiB MSA region), on the rails above. The firmware reports board id 0xff
+ * and chip id 0x150 (stock icnss); the board data is the device's own bdwlan.bin, packed as the entry
+ * "bus=snoc,qmi-board-id=ff,qmi-chip-id=150,variant=Toss_Front2" of
+ * ath10k/WCN3990/hw1.0/toss-front2/board-2.bin (rootfs/scripts/ath10k-board2.py), which ath10k reads
+ * instead of the generic board-2.bin. build.sh writes WIFI_ADDR of rootfs/config.sh into
+ * local-mac-address (the zeros here mean the firmware's address).
+ */
+&wifi {
+	vdd-0.8-cx-mx-supply = <&pm6125_l8>;
+	vdd-1.8-xo-supply = <&pm6125_l16>;
+	vdd-1.3-rfa-supply = <&pm6125_l17>;
+	vdd-3.3-ch0-supply = <&pm6125_l23>;
+	qcom,calibration-variant = "Toss_Front2";
+	firmware-name = "toss-front2";
+	local-mac-address = [00 00 00 00 00 00];
+	status = "okay";
+};
+
+/*
+ * Audio. Khaje's ADSP runs AudioReach (stock remoteproc-adsp@ab00000, qcom,khaje-adsp-pas, with a
+ * GPR edge "adsp_apps" holding q6prm), not the APR services (q6afe, q6asm, q6adm) that sm6115.dtsi
+ * gives bengal. Its glink edge, interrupts, SMP2P bits and the 30 MiB region are the ones above; the
+ * PAS driver does not map the node's reg. The firmware is the device's own signed ADSP image from
+ * the rootfs (rootfs/config.sh FIRMWARE_DIR), so the ADSP does not start from the driver's probe
+ * (qcom,khaje-adsp-pas, patch/apply-audio-khaje.py): tf2-adsp.service starts it once the root
+ * filesystem is mounted, and everything below that needs the DSP's clocks (q6prmcc) probes then. The
+ * protection domain (msm/adsp/audio_pd, service avs/audio) is in the PD mapper's sm6115 table, as in
+ * the stock adspua.jsn.
+ */
+&remoteproc_adsp {
+	compatible = "qcom,khaje-adsp-pas";
+	firmware-name = "qcom/sm6225/toss-front2/adsp.mdt";
+	status = "okay";
+
+	glink-edge {
+		/delete-node/ apr;
+
+		gpr {
+			compatible = "qcom,gpr";
+			qcom,glink-channels = "adsp_apps";
+			qcom,domain = <GPR_DOMAIN_ID_ADSP>;
+			qcom,intents = <512 20>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			q6apm: service@1 {
+				compatible = "qcom,q6apm";
+				reg = <GPR_APM_MODULE_IID>;
+				#sound-dai-cells = <0>;
+				qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+
+				/* stock msm-audio-ion: stream 0x1c1 */
+				q6apmdai: dais {
+					compatible = "qcom,q6apm-dais";
+					iommus = <&apps_smmu 0x1c1 0x0>;
+				};
+
+				q6apmbedai: bedais {
+					compatible = "qcom,q6apm-lpass-dais";
+					#sound-dai-cells = <1>;
+				};
+			};
+
+			q6prm: service@2 {
+				compatible = "qcom,q6prm";
+				reg = <GPR_PRM_MODULE_IID>;
+				qcom,protection-domain = "avs/audio", "msm/adsp/audio_pd";
+
+				q6prmcc: clock-controller {
+					compatible = "qcom,q6prm-lpass-clocks";
+					#clock-cells = <2>;
+				};
+			};
+		};
+	};
+};
+
+/*
+ * LPASS LPI pins (stock lpi_pinctrl@ac40000: 19 pins at 0xa7c0000, slew registers at 0xa95a000, as
+ * sm6115.dtsi), voted through the DSP's PRM instead of q6afe: the codec (DCODEC) hardware vote, the only
+ * LPASS vote stock makes (lpass_audio_hw_vote, codec-ext-clk-src 0x0b); the khaje DSP refuses the core
+ * (macro) vote. The SoundWire pins in their stock active
+ * states (func1, 10 mA, slew rate 3; clock without pull, data with bus hold): TX on 0-2, RX on 3-5.
+ * The DMIC pins (6-9) are not claimed by stock and stay unused.
+ */
+&lpass_tlmm {
+	clocks = <&q6prmcc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+	clock-names = "audio";
+
+	tx_swr_active: tx-swr-active-state {
+		clk-pins {
+			pins = "gpio0";
+			function = "swr_tx_clk";
+			drive-strength = <10>;
+			slew-rate = <3>;
+			bias-disable;
+		};
+
+		data-pins {
+			pins = "gpio1", "gpio2";
+			function = "swr_tx_data";
+			drive-strength = <10>;
+			slew-rate = <3>;
+			bias-bus-hold;
+		};
+	};
+
+	rx_swr_active: rx-swr-active-state {
+		clk-pins {
+			pins = "gpio3";
+			function = "swr_rx_clk";
+			drive-strength = <10>;
+			slew-rate = <3>;
+			bias-disable;
+		};
+
+		data-pins {
+			pins = "gpio4", "gpio5";
+			function = "swr_rx_data";
+			drive-strength = <10>;
+			slew-rate = <3>;
+			bias-bus-hold;
+		};
+	};
+};
+
+/*
+ * LPASS digital codec (stock bolero-codec, version 2.1: RX, TX and VA macros, no WSA macro) and its two
+ * SoundWire masters (stock qcom,swr-master-version 0x1060000). The macro clocks are the stock
+ * audio-ref-clk ids through q6prm: RX core/NPL 0x30e/0x30f, TX core/NPL 0x30c/0x30d, VA core/2x
+ * 0x307/0x308, and the codec hardware vote. The TX master sits next to the VA macro (stock
+ * va_swr_master@a740000, wake interrupt SPI 79) and carries the WCD9370's TX half; the TX macro reads
+ * its microphones. RX port parameters: the stock machine driver's rx_frame_params_default (HPH, CLSH,
+ * COMP, LO; DSD unused). The LO port that carries the AUX output samples every eighth slot (interval 7).
+ * TX port parameters: the WCD9370 values of sc7280.dtsi (same codec, same master version).
+ * Each master's clock-gating control bit (bit 1 of stock qcom,swrm-hctl-reg: RX 0xa6a9098 in the LPASS
+ * audio CSR, TX 0xa7ec100 in the LPASS TCSR) is the master's swr_audio_cgcr reset: the controller pulses
+ * it and leaves it clear before starting the bus and on every resume, as the stock driver clears it.
+ */
+&soc {
+	lpass_audiocc: clock-controller@a6a9000 {
+		compatible = "qcom,sm6115-lpassaudiocc";
+		reg = <0x0 0x0a6a9000 0x0 0x1000>;
+		#reset-cells = <1>;
+	};
+
+	lpasscc: clock-controller@a7e0000 {
+		compatible = "qcom,sm6115-lpasscc";
+		reg = <0x0 0x0a7e0000 0x0 0x12000>;
+		#reset-cells = <1>;
+	};
+
+	rxmacro: codec@a600000 {
+		compatible = "qcom,sm6115-lpass-rx-macro";
+		reg = <0x0 0x0a600000 0x0 0x1000>;
+
+		clocks = <&q6prmcc LPASS_CLK_ID_RX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+			 <&q6prmcc LPASS_CLK_ID_RX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+			 <&q6prmcc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+			 <&vamacro>;
+		clock-names = "mclk", "npl", "dcodec", "fsgen";
+
+		#clock-cells = <0>;
+		clock-output-names = "mclk";
+		#sound-dai-cells = <1>;
+	};
+
+	swr1: soundwire@a610000 {
+		compatible = "qcom,soundwire-v1.6.0";
+		reg = <0x0 0x0a610000 0x0 0x2000>;
+		interrupts = <GIC_SPI 297 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&rxmacro>;
+		clock-names = "iface";
+		resets = <&lpass_audiocc LPASS_AUDIO_SWR_RX_CGCR>;
+		reset-names = "swr_audio_cgcr";
+		label = "RX";
+
+		pinctrl-0 = <&rx_swr_active>;
+		pinctrl-names = "default";
+
+		qcom,din-ports = <0>;
+		qcom,dout-ports = <5>;
+
+		qcom,ports-word-length =	/bits/ 8 <0x01 0x07 0x04 0xff 0xff>;
+		qcom,ports-sinterval-low =	/bits/ 8 <0x03 0x1f 0x1f 0x07 0x03>;
+		qcom,ports-offset1 =		/bits/ 8 <0x00 0x00 0x0b 0x01 0x01>;
+		qcom,ports-offset2 =		/bits/ 8 <0x00 0x00 0x0b 0x00 0x00>;
+		qcom,ports-lane-control =	/bits/ 8 <0x01 0x00 0x00 0x00 0x00>;
+		qcom,ports-block-pack-mode =	/bits/ 8 <0xff 0x00 0x01 0xff 0xff>;
+		qcom,ports-hstart =		/bits/ 8 <0xff 0x03 0xff 0xff 0xff>;
+		qcom,ports-hstop =		/bits/ 8 <0xff 0x06 0xff 0xff 0xff>;
+		qcom,ports-block-group-count =	/bits/ 8 <0xff 0xff 0xff 0xff 0x00>;
+
+		#sound-dai-cells = <1>;
+		#address-cells = <2>;
+		#size-cells = <0>;
+
+		/*
+		 * WCD9370 RX ports 1-5 (HPH, CLSH, COMP, LO, DSD) on master ports 1-5, channels as the stock
+		 * qcom,rx_swr_ch_map: hph_l, hph_r, clsh, comp_l, comp_r, lo, dsd_l, dsd_r
+		 */
+		wcd937x_rx: codec@0,4 {
+			compatible = "sdw20217010a00";
+			reg = <0 4>;
+			qcom,rx-port-mapping = <1 2 3 4 5>;
+			qcom,rx-channel-mapping = /bits/ 8 <1 2 1 1 2 1 1 2>;
+		};
+	};
+
+	txmacro: codec@a620000 {
+		compatible = "qcom,sm6115-lpass-tx-macro";
+		reg = <0x0 0x0a620000 0x0 0x1000>;
+
+		clocks = <&q6prmcc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+			 <&q6prmcc LPASS_CLK_ID_TX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+			 <&q6prmcc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+			 <&vamacro>;
+		clock-names = "mclk", "npl", "dcodec", "fsgen";
+
+		#clock-cells = <0>;
+		clock-output-names = "mclk";
+		#sound-dai-cells = <1>;
+	};
+
+	vamacro: codec@a730000 {
+		compatible = "qcom,sm6115-lpass-va-macro";
+		reg = <0x0 0x0a730000 0x0 0x1000>;
+
+		clocks = <&q6prmcc LPASS_CLK_ID_VA_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+			 <&q6prmcc LPASS_HW_DCODEC_VOTE LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+			 <&q6prmcc LPASS_CLK_ID_VA_CORE_2X_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+		clock-names = "mclk", "dcodec", "npl";
+
+		/* stock qcom,va-dmic-sample-rate */
+		qcom,dmic-sample-rate = <600000>;
+
+		#clock-cells = <0>;
+		clock-output-names = "fsgen";
+		#sound-dai-cells = <1>;
+	};
+
+	swr0: soundwire@a740000 {
+		compatible = "qcom,soundwire-v1.6.0";
+		reg = <0x0 0x0a740000 0x0 0x2000>;
+		interrupts = <GIC_SPI 296 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 79 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "core", "wakeup";
+		clocks = <&txmacro>;
+		clock-names = "iface";
+		resets = <&lpasscc LPASS_SWR_TX_CONFIG_CGCR>;
+		reset-names = "swr_audio_cgcr";
+		label = "TX";
+
+		pinctrl-0 = <&tx_swr_active>;
+		pinctrl-names = "default";
+
+		qcom,din-ports = <3>;
+		qcom,dout-ports = <0>;
+
+		qcom,ports-sinterval-low =	/bits/ 8 <0x01 0x03 0x03>;
+		qcom,ports-offset1 =		/bits/ 8 <0x01 0x00 0x02>;
+		qcom,ports-offset2 =		/bits/ 8 <0x00 0x00 0x00>;
+		qcom,ports-hstart =		/bits/ 8 <0xff 0xff 0xff>;
+		qcom,ports-hstop =		/bits/ 8 <0xff 0xff 0xff>;
+		qcom,ports-word-length =	/bits/ 8 <0xff 0x00 0xff>;
+		qcom,ports-block-pack-mode =	/bits/ 8 <0xff 0xff 0xff>;
+		qcom,ports-block-group-count =	/bits/ 8 <0xff 0xff 0xff>;
+		qcom,ports-lane-control =	/bits/ 8 <0x00 0x01 0x00>;
+
+		#sound-dai-cells = <1>;
+		#address-cells = <2>;
+		#size-cells = <0>;
+
+		/*
+		 * WCD9370 TX ports as the stock qcom,tx_swr_ch_map: ADC1 on master port 1 channel 1 (the TX
+		 * macro's SWR_MIC0), ADC2 and ADC3 on port 2 channels 1 and 2 (SWR_MIC4, SWR_MIC5); the DMIC
+		 * and MBHC port and the DMIC4-7 port, unused here, on port 3. Master port 2 runs on data lane 1
+		 * (lane-control above), as the stock slave port parameters (qcom,swr-tx-port-params).
+		 */
+		wcd937x_tx: codec@0,3 {
+			compatible = "sdw20217010a00";
+			reg = <0 3>;
+			qcom,tx-port-mapping = <1 2 3 3>;
+			qcom,tx-channel-mapping = /bits/ 8 <1 1 2 1 2 3 3 4 1 2 3 4>;
+		};
+	};
+};
+
+/ {
+	/*
+	 * WCD9370 (stock wcd937x-codec, SoundWire slaves 0x...0224 RX and 0x...0223 TX): reset on gpio92,
+	 * buck on L14 and I/O and RX/TX on L9 at their stock 1.8 V (stock cdc-vdd-buck-supply pm6125_l14,
+	 * cdc-vddpx-supply and cdc-vdd-rxtx-supply pm6125_l9), mic biases 1-3 at 1.8 V (stock
+	 * qcom,cdc-micbiasN-mv). Stock describes no mic bias supply: vdd-mic-bias is left to the dummy
+	 * regulator.
+	 */
+	wcd9370: audio-codec {
+		compatible = "qcom,wcd9370-codec";
+
+		pinctrl-0 = <&wcd_reset_default>;
+		pinctrl-names = "default";
+
+		reset-gpios = <&tlmm 92 GPIO_ACTIVE_LOW>;
+
+		vdd-buck-supply = <&pm6125_l14>;
+		vdd-rxtx-supply = <&pm6125_l9>;
+		vdd-px-supply = <&pm6125_l9>;
+
+		qcom,micbias1-microvolt = <1800000>;
+		qcom,micbias2-microvolt = <1800000>;
+		qcom,micbias3-microvolt = <1800000>;
+		/* headset button thresholds: the downstream wcd937x MBHC defaults (stock DT sets none) */
+		qcom,mbhc-buttons-vthreshold-microvolt = <75000 150000 237000 500000
+							  500000 500000 500000 500000>;
+
+		qcom,rx-device = <&wcd937x_rx>;
+		qcom,tx-device = <&wcd937x_tx>;
+
+		#sound-dai-cells = <1>;
+	};
+
+	/*
+	 * Speaker: an Awinic-style one-wire pulse amplifier on the WCD9370's AUX output (stock routing
+	 * IN3_AUX -> AUX_OUT, no WSA881x: qcom,wsa-max-devs = <0>), on gpio107 (stock qcom,msm-spk-ext-pa).
+	 * The stock machine driver's Ext_Spk_Switch drives the pin low, then gives four rising edges 5 us
+	 * apart: operation mode 4, which awinic,mode repeats. The pulse count selects the amplifier's power
+	 * limit; it has no other gain setting.
+	 */
+	speaker_amp: speaker-amp {
+		compatible = "awinic,aw8738";
+		mode-gpios = <&tlmm 107 GPIO_ACTIVE_HIGH>;
+		awinic,mode = <4>;
+		pinctrl-0 = <&spkr_amp_en_default>;
+		pinctrl-names = "default";
+		sound-name-prefix = "Speaker Amp";
+	};
+
+	/*
+	 * Sound card on the AudioReach machine driver (qcom,khaje-sndcard, patch/apply-audio-khaje.py):
+	 * playback on the RX codec DMA (RX macro -> WCD9370 -> AUX -> speaker amplifier), capture on TX codec
+	 * DMA 3 (WCD9370 ADCs -> TX macro). q6apm loads the graphs from qcom/khaje/Toss-Front2-tplg.bin
+	 * (rootfs/topology). The microphone inputs are the stock routing's analog ones (AMIC1-3, each with
+	 * its mic bias); stock leaves the DMIC pins unclaimed.
+	 */
+	sound {
+		compatible = "qcom,khaje-sndcard";
+		model = "Toss-Front2";
+
+		aux-devs = <&speaker_amp>;
+		audio-routing = "IN1_HPHL", "HPHL_OUT",
+				"IN2_HPHR", "HPHR_OUT",
+				"IN3_AUX", "AUX_OUT",
+				"Speaker Amp IN", "AUX",
+				"AMIC1", "MIC BIAS1",
+				"AMIC2", "MIC BIAS2",
+				"AMIC3", "MIC BIAS3",
+				"TX SWR_INPUT0", "ADC1_OUTPUT",
+				"TX SWR_INPUT4", "ADC2_OUTPUT";
+
+		wcd-playback-dai-link {
+			link-name = "WCD Playback";
+
+			codec {
+				sound-dai = <&wcd9370 0>, <&swr1 0>, <&rxmacro 0>;
+			};
+
+			cpu {
+				sound-dai = <&q6apmbedai RX_CODEC_DMA_RX_0>;
+			};
+
+			platform {
+				sound-dai = <&q6apm>;
+			};
+		};
+
+		wcd-capture-dai-link {
+			link-name = "WCD Capture";
+
+			codec {
+				sound-dai = <&wcd9370 1>, <&swr0 0>, <&txmacro 0>;
+			};
+
+			cpu {
+				sound-dai = <&q6apmbedai TX_CODEC_DMA_TX_3>;
+			};
+
+			platform {
+				sound-dai = <&q6apm>;
+			};
+		};
+	};
+};
+
+/*
+ * Front camera 0: GalaxyCore GC05A2 (chip ID 0x05a2 at 0x03f0; stock logcat "Probe success, slot:0,
+ * slave_addr:0x6e, sensor_id:0x5a2"), 2592x1944 RAW10 on two CSI-2 lanes at 448 MHz into CSIPHY 0
+ * (stock qcom,cam-sensor0, csiphy-sd-index 0). The stock module data
+ * (/vendor/lib64/camera/com.qti.sensormodule.gc05a2_master.bin) gives the same mode as mainline's
+ * gc05a2 driver: line length 3664, frame length 2032, 179.2 MHz output pixel clock, MCLK 24 MHz.
+ * Its power-up: RESET and STANDBY low, CUSTOM1 high, VIO, MCLK, VANA, VDIG, RESET high, STANDBY high.
+ *
+ * Control is CCI master 0 at 0x37. MCLK0 is gpio20 (GCC_CAMSS_MCLK0_CLK), RESETB gpio18. The rails
+ * are PM8008 LDOs: VIO L7 1.8 V, VANA L4 2.8 V, VDIG L2 1.2 V (stock cam_vio, cam_vana, cam_vdig).
+ * STANDBY (stock CAM_PWDN0) is line 14 of the AW95016 at 0x20 on CCI master 1 (stock aw95016-ex1),
+ * high while the sensor runs; CAM_CUSTOM1 is line 1 of the AW95016 behind the i2c-gpio bus on
+ * gpio83/84 (stock aw95016_ex3), held high from boot (stock raises it before VIO and drops it last).
+ * The expanders' RESETN lines are gpio49 and gpio60; their chip IDs read 0x80 in the stock logcat.
+ *
+ * Front camera 1 is the same module (stock qcom,cam-sensor1, "slot:1, slave_addr:0x7e") at 0x3f on
+ * the same CCI master, into CSIPHY 1: MCLK1 gpio21, RESETB gpio19, VANA PM8008 L6, VIO and VDIG
+ * shared with camera 0, STANDBY ex1 line 15, CUSTOM1 ex3 line 8 (held high like camera 0's).
+ * Not brought up: the module EEPROMs and the AW36514 flash (CCI 0x63).
+ */
+/ {
+	/* the battery-less board's system rail; the PM8008 takes its 2.8 V LDO inputs from it */
+	vph_pwr: regulator-vph-pwr {
+		compatible = "regulator-fixed";
+		regulator-name = "vph_pwr";
+		regulator-min-microvolt = <3700000>;
+		regulator-max-microvolt = <3700000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	/* the expander behind CAM_CUSTOM1 (stock i2c_quectel: i2c-gpio, 20 us delay) */
+	i2c-gpio {
+		compatible = "i2c-gpio";
+		sda-gpios = <&tlmm 83 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 84 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <20>;
+		pinctrl-0 = <&i2c_gpio_default>;
+		pinctrl-names = "default";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/*
+		 * stock aw95016_ex3: RESETN gpio60, interrupt output on gpio67 (not used). Line 11 is the
+		 * dongle's VBUS enable (stock sunmi,common-config donglevbus, init-active-high), held high.
+		 */
+		cam_ex3: gpio@20 {
+			compatible = "awinic,aw95016";
+			reg = <0x20>;
+			reset-gpios = <&tlmm 60 GPIO_ACTIVE_LOW>;
+			gpio-controller;
+			#gpio-cells = <2>;
+			gpio-line-names = "", "cam0-custom1", "", "", "", "", "", "",
+					  "cam1-custom1", "", "", "donglevbus", "", "", "", "";
+
+			cam0-custom1-hog {
+				gpio-hog;
+				gpios = <1 GPIO_ACTIVE_HIGH>;
+				output-high;
+				line-name = "cam0-custom1";
+			};
+
+			cam1-custom1-hog {
+				gpio-hog;
+				gpios = <8 GPIO_ACTIVE_HIGH>;
+				output-high;
+				line-name = "cam1-custom1";
+			};
+
+			donglevbus-hog {
+				gpio-hog;
+				gpios = <11 GPIO_ACTIVE_HIGH>;
+				output-high;
+				line-name = "donglevbus";
+			};
+		};
+	};
+};
+
+/*
+ * Camera PMIC PM8008 on the touch I2C bus (stock qcom,pm8008@8 and @9; the MFD claims 0x09 itself).
+ * Reset gpio26 (stock pm8008_active drives it high), interrupt gpio25. L3-L6 have no stock supply
+ * node; they run from the system rail.
+ */
+&i2c2 {
+	pm8008: pmic@8 {
+		compatible = "qcom,pm8008";
+		reg = <0x8>;
+		interrupts-extended = <&tlmm 25 IRQ_TYPE_EDGE_RISING>;
+		reset-gpios = <&tlmm 26 GPIO_ACTIVE_LOW>;
+		pinctrl-0 = <&pm8008_default>;
+		pinctrl-names = "default";
+
+		vdd-l1-l2-supply = <&pm6125_s6>;
+		vdd-l3-l4-supply = <&vph_pwr>;
+		vdd-l5-supply = <&vph_pwr>;
+		vdd-l6-supply = <&vph_pwr>;
+		vdd-l7-supply = <&pm6125_s7>;
+
+		gpio-controller;
+		#gpio-cells = <2>;
+		gpio-ranges = <&pm8008 0 0 2>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+		#thermal-sensor-cells = <0>;
+
+		regulators {
+			pm8008_l2: ldo2 {	/* cam_vdig, stock pm8008_l2 */
+				regulator-name = "pm8008_l2";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <1200000>;
+			};
+
+			pm8008_l4: ldo4 {	/* camera 0 cam_vana, stock pm8008_l4 */
+				regulator-name = "pm8008_l4";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+
+			pm8008_l6: ldo6 {	/* camera 1 cam_vana, stock pm8008_l6 (2.7-2.9 V, the sensor asks 2.8 V) */
+				regulator-name = "pm8008_l6";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+
+			pm8008_l7: ldo7 {	/* cam_vio, stock pm8008_l7 (1.656-1.8 V, the sensor asks 1.8 V) */
+				regulator-name = "pm8008_l7";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <1800000>;
+			};
+		};
+	};
+};
+
+&soc {
+	/* stock qcom,cci0: 37.5 MHz, SPI 206, the camss top GDSC; both masters at 400 kHz */
+	cci: cci@5c1b000 {
+		compatible = "qcom,sm6115-cci", "qcom,msm8996-cci";
+		reg = <0x0 0x05c1b000 0x0 0x1000>;
+		interrupts = <GIC_SPI 206 IRQ_TYPE_EDGE_RISING>;
+		clocks = <&gcc GCC_CAMSS_TOP_AHB_CLK>, <&gcc GCC_CAMSS_CCI_0_CLK>;
+		clock-names = "ahb", "cci";
+		assigned-clocks = <&gcc GCC_CAMSS_CCI_0_CLK>;
+		assigned-clock-rates = <37500000>;
+		power-domains = <&gcc GCC_CAMSS_TOP_GDSC>;
+		pinctrl-0 = <&cci0_default &cci1_default>;
+		pinctrl-names = "default";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		cci_i2c0: i2c-bus@0 {
+			reg = <0>;
+			clock-frequency = <400000>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			camera@37 {
+				compatible = "galaxycore,gc05a2";
+				reg = <0x37>;
+				clocks = <&gcc GCC_CAMSS_MCLK0_CLK>;
+				assigned-clocks = <&gcc GCC_CAMSS_MCLK0_CLK>;
+				assigned-clock-rates = <24000000>;
+				pinctrl-0 = <&cam0_mclk_default &cam0_reset_default>;
+				pinctrl-names = "default";
+				reset-gpios = <&tlmm 18 GPIO_ACTIVE_LOW>;
+				powerdown-gpios = <&cam_ex1 14 GPIO_ACTIVE_LOW>;
+				avdd-supply = <&pm8008_l4>;
+				dvdd-supply = <&pm8008_l2>;
+				dovdd-supply = <&pm8008_l7>;
+
+				port {
+					cam0_ep: endpoint {
+						data-lanes = <1 2>;
+						link-frequencies = /bits/ 64 <448000000>;
+						remote-endpoint = <&csiphy0_ep>;
+					};
+				};
+			};
+
+			/* front camera 1 (stock qcom,cam-sensor1, slave address 0x7e) */
+			camera@3f {
+				compatible = "galaxycore,gc05a2";
+				reg = <0x3f>;
+				clocks = <&gcc GCC_CAMSS_MCLK1_CLK>;
+				assigned-clocks = <&gcc GCC_CAMSS_MCLK1_CLK>;
+				assigned-clock-rates = <24000000>;
+				pinctrl-0 = <&cam1_mclk_default &cam1_reset_default>;
+				pinctrl-names = "default";
+				reset-gpios = <&tlmm 19 GPIO_ACTIVE_LOW>;
+				powerdown-gpios = <&cam_ex1 15 GPIO_ACTIVE_LOW>;
+				avdd-supply = <&pm8008_l6>;
+				dvdd-supply = <&pm8008_l2>;
+				dovdd-supply = <&pm8008_l7>;
+
+				port {
+					cam1_ep: endpoint {
+						data-lanes = <1 2>;
+						link-frequencies = /bits/ 64 <448000000>;
+						remote-endpoint = <&csiphy1_ep>;
+					};
+				};
+			};
+		};
+
+		cci_i2c1: i2c-bus@1 {
+			reg = <1>;
+			clock-frequency = <400000>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			/* stock aw95016-ex1@20 (cci-master 1): the sensors' STANDBY lines */
+			cam_ex1: gpio@20 {
+				compatible = "awinic,aw95016";
+				reg = <0x20>;
+				reset-gpios = <&tlmm 49 GPIO_ACTIVE_LOW>;
+				gpio-controller;
+				#gpio-cells = <2>;
+				gpio-line-names = "", "", "", "", "", "", "", "",
+						  "", "", "", "", "", "", "cam0-pwdn", "cam1-pwdn";
+			};
+		};
+	};
+
+	/*
+	 * CAMSS: the qcm2290 TFE block at the stock addresses and interrupts (qcom,cam-cpas@5c11000,
+	 * tfe_csid0/1, tfe0/1, csiphy0/1), qcom,sm6115-camss (patch/apply-camera-khaje.py: the CSIPHYs are
+	 * stock qcom,csiphy-v1.2.1 and take its lane settings). Stream IDs
+	 * 0x400 (TFE), 0x800, 0x820, 0x840 (CDM, OPE) are the stock cam_smmu ones. CSIPHY rails: stock
+	 * mipi-csi-vdd1 pm6125_l4 (0.88 V), mipi-csi-vdd2 pm6125_l18 (1.2 V), shared with the display.
+	 */
+	camss: camss@5c11000 {
+		compatible = "qcom,sm6115-camss";
+
+		reg = <0x0 0x05c11000 0x0 0x1000>,
+		      <0x0 0x05c6e000 0x0 0x1000>,
+		      <0x0 0x05c75000 0x0 0x1000>,
+		      <0x0 0x05c52000 0x0 0x1000>,
+		      <0x0 0x05c54000 0x0 0x1000>,
+		      <0x0 0x05c6f000 0x0 0x4000>,
+		      <0x0 0x05c76000 0x0 0x4000>;
+		reg-names = "top",
+			    "csid0",
+			    "csid1",
+			    "csiphy0",
+			    "csiphy1",
+			    "vfe0",
+			    "vfe1";
+
+		clocks = <&gcc GCC_CAMERA_AHB_CLK>,
+			 <&gcc GCC_CAMSS_AXI_CLK>,
+			 <&gcc GCC_CAMSS_NRT_AXI_CLK>,
+			 <&gcc GCC_CAMSS_RT_AXI_CLK>,
+			 <&gcc GCC_CAMSS_TFE_0_CSID_CLK>,
+			 <&gcc GCC_CAMSS_TFE_1_CSID_CLK>,
+			 <&gcc GCC_CAMSS_CPHY_0_CLK>,
+			 <&gcc GCC_CAMSS_CSI0PHYTIMER_CLK>,
+			 <&gcc GCC_CAMSS_CPHY_1_CLK>,
+			 <&gcc GCC_CAMSS_CSI1PHYTIMER_CLK>,
+			 <&gcc GCC_CAMSS_TOP_AHB_CLK>,
+			 <&gcc GCC_CAMSS_TFE_0_CLK>,
+			 <&gcc GCC_CAMSS_TFE_0_CPHY_RX_CLK>,
+			 <&gcc GCC_CAMSS_TFE_1_CLK>,
+			 <&gcc GCC_CAMSS_TFE_1_CPHY_RX_CLK>;
+		clock-names = "ahb",
+			      "axi",
+			      "camnoc_nrt_axi",
+			      "camnoc_rt_axi",
+			      "csi0",
+			      "csi1",
+			      "csiphy0",
+			      "csiphy0_timer",
+			      "csiphy1",
+			      "csiphy1_timer",
+			      "top_ahb",
+			      "vfe0",
+			      "vfe0_cphy_rx",
+			      "vfe1",
+			      "vfe1_cphy_rx";
+
+		interrupts = <GIC_SPI 210 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 212 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 72 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 73 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 211 IRQ_TYPE_EDGE_RISING>,
+			     <GIC_SPI 213 IRQ_TYPE_EDGE_RISING>;
+		interrupt-names = "csid0",
+				  "csid1",
+				  "csiphy0",
+				  "csiphy1",
+				  "vfe0",
+				  "vfe1";
+
+		interconnects = <&bimc MASTER_AMPSS_M0 RPM_ACTIVE_TAG
+				 &config_noc SLAVE_CAMERA_CFG RPM_ACTIVE_TAG>,
+				<&mmrt_virt MASTER_CAMNOC_HF RPM_ALWAYS_TAG
+				 &bimc SLAVE_EBI_CH0 RPM_ALWAYS_TAG>,
+				<&mmnrt_virt MASTER_CAMNOC_SF RPM_ALWAYS_TAG
+				 &bimc SLAVE_EBI_CH0 RPM_ALWAYS_TAG>;
+		interconnect-names = "ahb",
+				     "hf_mnoc",
+				     "sf_mnoc";
+
+		iommus = <&apps_smmu 0x400 0x0>,
+			 <&apps_smmu 0x800 0x0>,
+			 <&apps_smmu 0x820 0x0>,
+			 <&apps_smmu 0x840 0x0>;
+
+		power-domains = <&gcc GCC_CAMSS_TOP_GDSC>;
+
+		vdd-csiphy-0p9-supply = <&pm6125_l4>;
+		vdd-csiphy-1p2-supply = <&pm6125_l18>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@0 {
+				reg = <0>;
+
+				csiphy0_ep: endpoint {
+					data-lanes = <0 1>;
+					remote-endpoint = <&cam0_ep>;
+				};
+			};
+
+			port@1 {
+				reg = <1>;
+
+				csiphy1_ep: endpoint {
+					data-lanes = <0 1>;
+					remote-endpoint = <&cam1_ep>;
+				};
+			};
+		};
+	};
+
+	/*
+	 * OPE, the camera's offline ISP (stock qcom,ope@5c42000 and its CDM): frames are read from and written
+	 * to memory, no link to the sensors. Khaje's clock table (patch/apply-gcc-khaje.py) at the stock
+	 * VDD_CX levels; the stock 580 MHz needs CX turbo and is left out. The stream IDs are the CDM's and
+	 * OPE's read and write ones, which camss lists too: the two share an IOMMU group.
+	 */
+	isp@5c42000 {
+		compatible = "qcom,khaje-camss-ope";
+
+		reg = <0x0 0x05c42000 0x0 0x400>,
+		      <0x0 0x05c42400 0x0 0x200>,
+		      <0x0 0x05c42600 0x0 0x200>,
+		      <0x0 0x05c42800 0x0 0x4400>,
+		      <0x0 0x05c46c00 0x0 0x190>,
+		      <0x0 0x05c46d90 0x0 0xa00>;
+		reg-names = "cdm",
+			    "top",
+			    "qos",
+			    "pipeline",
+			    "bus_read",
+			    "bus_write";
+
+		clocks = <&gcc GCC_CAMSS_AXI_CLK>,
+			 <&gcc GCC_CAMSS_OPE_CLK>,
+			 <&gcc GCC_CAMSS_OPE_AHB_CLK>,
+			 <&gcc GCC_CAMSS_NRT_AXI_CLK>,
+			 <&gcc GCC_CAMSS_TOP_AHB_CLK>;
+		clock-names = "axi",
+			      "core",
+			      "iface",
+			      "nrt",
+			      "top";
+
+		interrupts = <GIC_SPI 209 IRQ_TYPE_EDGE_RISING>;
+
+		interconnects = <&bimc MASTER_AMPSS_M0 RPM_ACTIVE_TAG
+				 &config_noc SLAVE_CAMERA_CFG RPM_ACTIVE_TAG>,
+				<&mmnrt_virt MASTER_CAMNOC_SF RPM_ALWAYS_TAG
+				 &bimc SLAVE_EBI_CH0 RPM_ALWAYS_TAG>;
+		interconnect-names = "config",
+				     "data";
+
+		iommus = <&apps_smmu 0x800 0x0>,
+			 <&apps_smmu 0x820 0x0>,
+			 <&apps_smmu 0x840 0x0>;
+
+		operating-points-v2 = <&ope_opp_table>;
+		power-domains = <&gcc GCC_CAMSS_TOP_GDSC>,
+				<&rpmpd SM6115_VDDCX>;
+		power-domain-names = "camss",
+				     "cx";
+
+		ope_opp_table: opp-table {
+			compatible = "operating-points-v2";
+
+			opp-19200000 {
+				opp-hz = /bits/ 64 <19200000>;
+				required-opps = <&rpmpd_opp_min_svs>;
+			};
+
+			opp-200000000 {
+				opp-hz = /bits/ 64 <200000000>;
+				required-opps = <&rpmpd_opp_svs>;
+			};
+
+			opp-266600000 {
+				opp-hz = /bits/ 64 <266600000>;
+				required-opps = <&rpmpd_opp_svs_plus>;
+			};
+
+			opp-480000000 {
+				opp-hz = /bits/ 64 <480000000>;
+				required-opps = <&rpmpd_opp_nom>;
+			};
+		};
+	};
+};

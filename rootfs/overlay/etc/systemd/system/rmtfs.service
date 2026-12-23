@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Replaces the rmtfs package's unit, which requires qrtr-ns.service: the kernel's QRTR has its own name
+# service, so there is no qrtr-ns here.
+[Unit]
+Description=Modem remote file system (EFS partitions read-only) and modem start
+Documentation=file:/usr/share/doc/rmtfs/copyright
+# the modem fetches wlanmdsp.mbn from tqftpserv as soon as rmtfs starts it
+Wants=tqftpserv.service
+After=tqftpserv.service
+ConditionPathExists=/sys/class/rmtfs/qcom_rmtfs_mem1
+
+[Service]
+# -P: the modemst1/modemst2/fsg partitions by label; -r: reads only, the modem's writes stay in
+# memory; -s: start the modem once the service is up and stop it on exit. stdbuf: log lines as they come.
+ExecStart=/usr/bin/stdbuf -oL -eL /usr/bin/rmtfs -r -P -s
+Restart=always
+RestartSec=1
+# block devices readable only, whatever rmtfs does: the EFS partitions are device-unique
+DevicePolicy=closed
+DeviceAllow=block-sd r
+DeviceAllow=/dev/qcom_rmtfs_mem1 rw
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

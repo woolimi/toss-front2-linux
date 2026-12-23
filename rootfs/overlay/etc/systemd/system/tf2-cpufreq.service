@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Select the schedutil cpufreq governor (skipped while /etc/tf2-cpufreq-off exists)
+Documentation=file:/usr/local/sbin/tf2-cpufreq
+DefaultDependencies=no
+Before=sysinit.target
+ConditionPathExists=!/etc/tf2-cpufreq-off
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/tf2-cpufreq
+
+[Install]
+WantedBy=sysinit.target

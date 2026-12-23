@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/dts-v1/;
+/plugin/;
+
+/ {
+	model = "Qualcomm Technologies, Inc. KHAJE IDP nopmi";
+	compatible = "qcom,khaje-idp", "qcom,khaje", "qcom,idp";
+	qcom,msm-id = <0x24a 0x10000 0x206 0x10000>;
+	qcom,board-id = <0x10022 0x00>;
+	qcom,pmic-id = <0x2d 0x00 0x00 0x00>;
+
+	fragment@0 {
+		target = <&intc>;
+		__overlay__ {
+			toss,dtbo-applied;
+		};
+	};
+};
