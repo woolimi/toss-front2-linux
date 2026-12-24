@@ -244,6 +244,26 @@ rm -rf $fs
 check "media-ctl and v4l2-ctl" test -x $M/usr/bin/media-ctl -a -x $M/usr/bin/v4l2-ctl
 check "gpioinfo and gpioset" test -x $M/usr/bin/gpioinfo -a -x $M/usr/bin/gpioset
 
+# Swap: zram only. The generator, run on the image's configuration with a 2.7 GB /proc/meminfo, makes
+# one zram0 swap of half the RAM at priority 100; nothing swaps to the disk. As a generator it logs to
+# /dev/kmsg, which a file stands in for
+check "zram-generator (systemd-zram-generator)" test -x $M/usr/lib/systemd/system-generators/zram-generator
+zr=$M/tmp/zr; mkdir -p $zr/proc $zr/etc/systemd $zr/usr/lib/systemd $zr/gen
+# every place the generator reads its configuration from (the package's file is in /etc)
+check "zram-generator configuration copied" sh -c "cp -a $M/etc/systemd/zram-generator.conf* $zr/etc/systemd/ && for f in $M/usr/lib/systemd/zram-generator.conf*; do [ ! -e \$f ] || cp -a \$f $zr/usr/lib/systemd/; done"
+echo 'MemTotal:        2793472 kB' > $zr/proc/meminfo; : > $zr/proc/cmdline
+: > $M/tmp/kmsg; mount --bind $M/tmp/kmsg $M/dev/kmsg
+inroot env ZRAM_GENERATOR_ROOT=/tmp/zr /usr/lib/systemd/system-generators/zram-generator /tmp/zr/gen >/dev/null 2>&1
+umount $M/dev/kmsg
+check "zram-generator makes one swap, zram0 of half the RAM" test "$(sed -n 's/^<[0-9]>.*]: Creating unit file //p' $M/tmp/kmsg)" = 'dev-zram0.swap (/dev/zram0 with 1364MB)'
+check "zram0 swap at priority 100, started with swap.target" sh -c "grep -qx 'Priority=100' $zr/gen/dev-zram0.swap && test -e $zr/gen/swap.target.wants/dev-zram0.swap"
+check "zram0 compressed with zstd" test "$(cat $zr/usr/lib/systemd/zram-generator.conf $zr/etc/systemd/zram-generator.conf $zr/usr/lib/systemd/zram-generator.conf.d/*.conf $zr/etc/systemd/zram-generator.conf.d/*.conf 2>/dev/null | sed -n 's/^compression-algorithm *= *//p' | tail -1)" = zstd
+rm -rf $zr
+check "no swap in fstab" sh -c "! grep -v '^#' $M/etc/fstab | awk '\$3 == \"swap\"' | grep -q ."
+check "no swap file on the disk" test -z "$(find $M -xdev -maxdepth 1 -name '*swap*')"
+sc=$(inroot /usr/lib/systemd/systemd-sysctl --cat-config)
+check "vm.swappiness 150 and vm.page-cluster 0 after every sysctl file" test "$(echo "$sc" | sed -n 's/^vm\.swappiness *= *//p' | tail -1) $(echo "$sc" | sed -n 's/^vm\.page-cluster *= *//p' | tail -1)" = "150 0"
+
 # LEDs: systemd-tmpfiles applies the overlay's file to a stand-in for /sys/class/leds
 fs=$M/tmp/leds; mkdir -p $fs/green $fs/yellow
 echo heartbeat > $fs/green/trigger; echo 1 > $fs/yellow/brightness

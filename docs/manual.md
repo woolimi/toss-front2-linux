@@ -38,6 +38,12 @@ versions that work.
 The scripts run on macOS on Apple silicon: they use macOS commands (`networksetup`, `ifconfig`, BSD `ping`
 and `nc`, `shasum`), and the build images are arm64 Linux images that Docker runs natively there.
 
+**Linux host.** The scripts that reach the device also run on a Linux host with NetworkManager, where they use
+`ip`, `nmcli`, iputils `ping`, OpenBSD `nc`, `shasum` and Python 3 (all in a desktop Ubuntu 24.04). Steps 9, 10
+and the kernel update of step 15 have been done that way, from a copy of the repository with the `out-lts/`
+images built on the Mac; `HOST_DIR` then needs only `gpt-backup/`, which step 10 fills. The builds (steps 5 and 6),
+EDL (steps 3 and 7), `install-rootfs.sh`, `slot-b.sh` and the fastboot paths of step 16 have not been run on Linux.
+
 | Tool | Check | Expected |
 |---|---|---|
 | Docker Desktop, running | `docker info --format '{{.Architecture}}'` | `aarch64` |
@@ -354,6 +360,15 @@ macOS shows a network service named `toss-front2-linux`. Give it the Mac's addre
 networksetup -setmanual toss-front2-linux 172.16.42.2 255.255.255.0
 ping -c 3 172.16.42.1
 ./tsh.sh 'cat /etc/build-stamp; uname -r'
+```
+
+On a Linux host the link is the interface with the MAC `USB_HOST_ADDR` (`rootfs/config.sh`, `enx027466320001`).
+A NetworkManager connection of the name the scripts use gives it the address whenever the device appears, also
+after each of its reboots; creating it needs root once:
+
+```bash
+sudo nmcli connection add type ethernet con-name toss-front2-linux ethernet.mac-address 02:74:66:32:00:01 \
+  ipv4.method manual ipv4.addresses 172.16.42.2/24 ipv6.method disabled connection.autoconnect-priority 50
 ```
 
 `tsh.sh` sends one command to the rescue shell (busybox telnetd on port 23, no password) and prints

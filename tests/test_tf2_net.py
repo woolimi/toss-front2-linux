@@ -133,47 +133,149 @@ class ScriptsUseLibTest(unittest.TestCase):
     def test_usb_host_iface_is_the_link_s_hardware_port(self):
         ports = ('Hardware Port: Wi-Fi\\nDevice: en0\\nEthernet Address: x\\n\\n'
                  'Hardware Port: toss-front2-linux\\nDevice: en12\\nEthernet Address: y\\n')
-        p = subprocess.run(['bash', '-c', f'source {shlex.quote(LIB)}; '
+        p = subprocess.run(['bash', '-c', f'source {shlex.quote(LIB)}; HOST_OS=Darwin; '
                             f'networksetup() {{ printf "{ports}"; }}; usb_host_iface'],
                            capture_output=True, text=True, timeout=10)
         self.assertEqual(p.stdout, 'en12\n', p.stderr)
 
-    def lan_ip(self, mac):
+    def test_usb_host_iface_on_linux_is_the_interface_with_the_host_mac(self):
+        links = ('1: lo: <LOOPBACK,UP> mtu 65536 qdisc noqueue state UNKNOWN link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00\\n'
+                 '3: wlp1s0: <BROADCAST,UP> mtu 1500 qdisc noqueue state UP link/ether 0e:11:22:33:44:5d brd ff:ff:ff:ff:ff:ff\\n'
+                 '7: enx027466320001: <BROADCAST,UP> mtu 1500 qdisc fq_codel state UP link/ether 02:74:66:32:00:01 brd ff:ff:ff:ff:ff:ff\\n')
+        def run(mac):
+            return subprocess.run(['bash', '-c', f'source {shlex.quote(LIB)}; HOST_OS=Linux; USB_HOST_ADDR={mac}; '
+                                   f'ip() {{ printf "{links}"; }}; usb_host_iface'],
+                                  capture_output=True, text=True, timeout=10).stdout
+        self.assertEqual(run('02:74:66:32:00:01'), 'enx027466320001\n')
+        self.assertEqual(run('02:74:66:32:00:09'), '')   # the gadget is not attached
+
+    def lan_ip(self, mac, os_name='Darwin'):
         arp = ('? (192.0.2.9) at 0e:11:22:33:44:5d on en4 ifscope [ethernet]\\n'
                '? (192.0.2.7) at 2:a:b3:0:5:ff on en4 ifscope [ethernet]\\n'
                '? (192.0.2.8) at (incomplete) on en4 ifscope [ethernet]\\n')
-        p = subprocess.run(['bash', '-c', f'source {shlex.quote(LIB)}; LAN_MAC={mac}; arp() {{ printf "{arp}"; }}; lan_ip'],
+        neigh = ('192.0.2.9 dev wlp1s0 lladdr 0e:11:22:33:44:5d STALE\\n'
+                 '192.0.2.7 dev wlp1s0 lladdr 02:0a:b3:00:05:ff REACHABLE\\n'
+                 '192.0.2.8 dev wlp1s0 FAILED\\n')
+        p = subprocess.run(['bash', '-c', f'source {shlex.quote(LIB)}; HOST_OS={os_name}; LAN_MAC={mac}; '
+                            f'arp() {{ printf "{arp}"; }}; ip() {{ printf "{neigh}"; }}; lan_ip'],
                            capture_output=True, text=True, timeout=10)
         return p.stdout.strip()
 
     def test_lan_mac_matches_arp_without_leading_zeros(self):
-        self.assertEqual(self.lan_ip('02:0A:b3:00:05:ff'), '192.0.2.7')
-        self.assertEqual(self.lan_ip('0e:11:22:33:44:5d'), '192.0.2.9')
+        for os_name in ('Darwin', 'Linux'):
+            self.assertEqual(self.lan_ip('02:0A:b3:00:05:ff', os_name), '192.0.2.7', os_name)
+            self.assertEqual(self.lan_ip('0e:11:22:33:44:5d', os_name), '192.0.2.9', os_name)
 
     def test_lan_mac_matches_no_other_address(self):
-        self.assertEqual(self.lan_ip('02:0a:b3:00:05:fe'), '')
-        self.assertEqual(self.lan_ip('incomplete'), '')
+        for os_name in ('Darwin', 'Linux'):
+            self.assertEqual(self.lan_ip('02:0a:b3:00:05:fe', os_name), '', os_name)
+            self.assertEqual(self.lan_ip('incomplete', os_name), '', os_name)
+            self.assertEqual(self.lan_ip('FAILED', os_name), '', os_name)
+
+    def test_host_nets_leave_out_loopback_and_the_usb_link(self):
+        ifc = ('lo0: flags\\n\\tinet 127.0.0.1 netmask 0xff000000\\nen0: flags\\n\\tinet 192.168.7.20 netmask 0xffffff00\\n'
+               'en12: flags\\n\\tinet 172.16.42.2 netmask 0xffffff00\\n')
+        addr = ('1: lo    inet 127.0.0.1/8 scope host lo\\n3: wlp1s0    inet 192.168.7.20/24 brd 192.168.7.255 scope global\\n'
+                '7: enx027466320001    inet 172.16.42.2/24 scope global\\n9: eth1    inet 10.1.2.3/16 scope global\\n'
+                '4: docker0    inet 172.17.0.1/16 scope global\\n5: br-1a2b    inet 172.18.0.1/16 scope global\\n'
+                '6: virbr0    inet 192.168.122.1/24 scope global\\n8: veth9f    inet 10.9.9.1/24 scope global\\n')
+        def run(os_name):
+            return subprocess.run(['bash', '-c', f'source {shlex.quote(LIB)}; HOST_OS={os_name}; '
+                                   f'ifconfig() {{ printf "{ifc}"; }}; ip() {{ printf "{addr}"; }}; host_nets'],
+                                  capture_output=True, text=True, timeout=10).stdout.split()
+        self.assertEqual(run('Darwin'), ['192.168.7'])
+        self.assertEqual(run('Linux'), ['10.1.2', '192.168.7'])
+
+    def test_alive_waits_one_second_on_either_host(self):
+        def run(os_name):
+            return subprocess.run(['bash', '-c', f'source {shlex.quote(LIB)}; HOST_OS={os_name}; '
+                                   'ping() { echo "$*" >> /dev/fd/9; }; alive 192.0.2.1 9>&1'],
+                                  capture_output=True, text=True, timeout=10).stdout.strip()
+        self.assertEqual(run('Darwin'), '-c1 -t1 192.0.2.1')
+        self.assertEqual(run('Linux'), '-c1 -W1 192.0.2.1')   # Linux's -t is the TTL
+
+    def test_port_open(self):
+        srv = socket.socket()
+        srv.bind(('127.0.0.1', 0))
+        srv.listen(1)
+        port = srv.getsockname()[1]
+        def run(p):
+            return subprocess.run(['bash', '-c', f'source {shlex.quote(LIB)}; port_open 127.0.0.1 {p}'],
+                                  timeout=10).returncode
+        self.assertEqual(run(port), 0)
+        srv.close()
+        self.assertNotEqual(run(port), 0)
+
+    def wait_usb(self, os_name, has_ip, ports, polls=2, nmcli_rc=0, gone=''):
+        """wait_reboot over the USB link: the device answers at the polls-th ping, each sleep is 1 s"""
+        code = (f'source {shlex.quote(LIB)}; HOST_OS={os_name}; sleep() {{ SECONDS=$((SECONDS + 1)); }}; '
+                f'ready() {{ return 0; }}; n=0; alive() {{ n=$((n+1)); [ $n -gt {polls} ]; }}; '
+                # gone: the polls at which the link is away (a second reboot within the wait)
+                f'usb_host_iface() {{ case " {gone} " in *" $n "*) ;; *) printf "{ports}" ;; esac; }}; '
+                f'usb_host_has_ip() {{ {has_ip}; }}; '
+                # the calls go to a file: the functions under test silence their output
+                'networksetup() { echo "SET networksetup $*" >> /dev/fd/9; }; '
+                f'nmcli() {{ echo "SET nmcli $*" >> /dev/fd/9; return {nmcli_rc}; }}; '
+                'tcmd() { echo new; }; wait_reboot 172.16.42.1 old telnet 9>&1')
+        p = subprocess.run(['bash', '-c', code], capture_output=True, text=True, timeout=10)
+        self.assertIn('back on 172.16.42.1 over telnet', p.stdout)   # the wait itself went through
+        return p.stdout, p.stderr
 
     def test_usb_link_address_is_set_again_only_on_its_interface(self):
-        def run(ifconfig_out, ports):
-            code = (f'source {shlex.quote(LIB)}; sleep() {{ :; }}; ready() {{ return 0; }}; '
-                    'n=0; alive() { n=$((n+1)); [ $n -gt 1 ]; }; '
-                    f'networksetup() {{ case $1 in -listallhardwareports) printf "{ports}" ;; *) echo "SET $*" ;; esac; }}; '
-                    f'ifconfig() {{ printf "{ifconfig_out}"; }}; tcmd() {{ echo new; }}; '
-                    'wait_reboot 172.16.42.1 old telnet')
-            out = subprocess.run(['bash', '-c', code], capture_output=True, text=True, timeout=10).stdout
-            self.assertIn('back on 172.16.42.1 over telnet', out)   # the wait itself went through
-            return out
-        port = 'Hardware Port: toss-front2-linux\\nDevice: en12\\n'
-        self.assertIn('SET -setmanual toss-front2-linux 172.16.42.2 255.255.255.0', run('', port))
-        self.assertNotIn('SET', run('\\tinet 172.16.42.2 netmask 0xffffff00\\n', port))
-        self.assertNotIn('SET', run('', ''))   # the gadget has no interface yet
+        self.assertIn('SET networksetup -setmanual toss-front2-linux 172.16.42.2 255.255.255.0',
+                      self.wait_usb('Darwin', 'false', 'en12')[0])
+        for os_name in ('Darwin', 'Linux'):
+            self.assertNotIn('SET', self.wait_usb(os_name, 'true', 'en12', polls=20)[0])
+            self.assertNotIn('SET', self.wait_usb(os_name, 'false', '', polls=20)[0])   # no interface yet
+
+    def test_linux_brings_the_connection_up_once_after_5_s(self):
+        # NetworkManager's autoconnect has 5 s; then one nmcli, however long the wait goes on
+        self.assertNotIn('SET', self.wait_usb('Linux', 'false', 'enx027466320001', polls=4)[0])
+        out, _ = self.wait_usb('Linux', 'false', 'enx027466320001', polls=30)
+        self.assertEqual(out.count('SET nmcli -w 5 connection up toss-front2-linux ifname enx027466320001'), 1, out)
+        out, err = self.wait_usb('Linux', 'false', 'enx027466320001', polls=30, nmcli_rc=1)
+        self.assertEqual(out.count('SET nmcli'), 1, out)
+        self.assertIn('nmcli connection up toss-front2-linux failed (docs/manual.md, step 9)', err)
+        # the link goes away and comes back: one more try for the new link
+        out, _ = self.wait_usb('Linux', 'false', 'enx027466320001', polls=40, gone='15 16 17')
+        self.assertEqual(out.count('SET nmcli'), 2, out)
+
+    def test_usb_host_has_ip(self):
+        def run(os_name, out):
+            return subprocess.run(['bash', '-c', f'source {shlex.quote(LIB)}; HOST_OS={os_name}; '
+                                   f'ifconfig() {{ printf "{out}"; }}; ip() {{ printf "{out}"; }}; usb_host_has_ip en12'],
+                                  timeout=10).returncode
+        self.assertEqual(run('Darwin', '\\tinet 172.16.42.2 netmask 0xffffff00\\n'), 0)
+        self.assertNotEqual(run('Darwin', '\\tinet 172.16.42.20 netmask 0xffffff00\\n'), 0)
+        self.assertEqual(run('Linux', '7: enx027466320001    inet 172.16.42.2/24 scope global\\n'), 0)
+        self.assertNotEqual(run('Linux', '7: enx027466320001    inet 172.16.42.20/24 scope global\\n'), 0)
 
     def test_find_device_without_lan_mac_tries_the_usb_link_only(self):
         p = subprocess.run(['bash', '-c', f'source {shlex.quote(LIB)}; LAN_MAC=; '
                             'alive() { echo "alive $1"; return 1; }; arp() { echo arp; }; ifconfig() { echo ifconfig; }; '
-                            'find_device; echo "rc=$?"'], capture_output=True, text=True, timeout=10)
+                            'ip() { echo ip; }; find_device; echo "rc=$?"'], capture_output=True, text=True, timeout=10)
         self.assertEqual(p.stdout.split(), ['alive', '172.16.42.1', 'rc=1'], p.stderr)
+
+
+class TshTest(unittest.TestCase):
+    """tsh.sh: OpenBSD nc (Linux) gets -N, so the session ends with the input; macOS's nc has no -N."""
+
+    def nc_args(self, os_name):
+        with tempfile.TemporaryDirectory() as d:
+            for name, body in (('uname', f'echo {os_name}'), ('nc', f'echo "nc $*" > {d}/nc.args; cat >/dev/null'),
+                               ('sleep', ':')):
+                with open(os.path.join(d, name), 'w') as f:
+                    f.write(f'#!/bin/sh\n{body}\n')
+                os.chmod(os.path.join(d, name), 0o755)
+            p = subprocess.run([os.path.join(ROOT, 'tsh.sh'), 'true', '0'], capture_output=True, text=True,
+                               timeout=10, env=dict(os.environ, PATH=d + ':' + os.environ['PATH']))
+            self.assertEqual(p.returncode, 0, p.stderr)
+            with open(os.path.join(d, 'nc.args')) as f:
+                return f.read().strip()
+
+    def test_nc_options(self):
+        self.assertEqual(self.nc_args('Linux'), 'nc -N 172.16.42.1 23')
+        self.assertEqual(self.nc_args('Darwin'), 'nc 172.16.42.1 23')
 
 
 class SlotBOptionsTest(unittest.TestCase):

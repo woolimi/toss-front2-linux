@@ -279,6 +279,14 @@ The NVM carries a default address, which hci_qca does not take as the controller
 fixed locally administered address) into the DTB, least significant byte first, and the kernel sets it
 during setup. The device's factory address in the persist partition is not used.
 
+Input devices over Bluetooth: classic (BR/EDR) keyboards and mice go through the kernel's HIDP. LE ones use HID
+over GATT, which bluetoothd's input-hog runs in user space and hands to the kernel through `/dev/uhid` (`UHID`);
+`hid-generic` then makes the input device. Logitech's LE keyboards (MX Keys S among them) are not in
+`hid-logitech-hidpp`'s device table, and `hid-logitech-dj` drives only the USB receivers, so neither is built.
+Without `UHID` bluetoothd logs `input-hog profile accept failed` and the keyboard connects without input. AVRCP
+turns the play and pause buttons of a speaker or headset into key events through `/dev/uinput`
+(`INPUT_UINPUT`; without it `AVRCP: failed to init uinput`). `HIDRAW` stays off: neither path uses it.
+
 ## Wi-Fi
 
 The WCN3988's WLAN half sits behind the SoC's WCSS and runs ath10k_snoc (`qcom,wcn3990-wifi`). Its
@@ -583,3 +591,9 @@ apart; it sends 8 bytes on both candidates:
 ```bash
 for t in /dev/ttyHS3 /dev/ttyHS4; do stty -F $t 115200 raw -echo; (sleep 0.5; printf tf2-loop > $t) & timeout 2 head -c 8 $t | grep -q tf2-loop && echo "$t: loopback OK" || echo "$t: nothing back"; wait; done
 ```
+
+## Swap
+
+The board has 2.7 GB of RAM and no swap on the UFS. zram is built in with the zstd backend and zstd as its
+default compressor (`ZRAM`, `ZRAM_BACKEND_ZSTD`, `ZRAM_DEF_COMP_ZSTD`, with zsmalloc); the rootfs's
+systemd-zram-generator makes `/dev/zram0` a swap device of half the RAM at every boot (`rootfs/README.md`).

@@ -72,6 +72,8 @@ CONFIG_BT_BREDR=y                      # BR/EDR (classic) scan and connections
 CONFIG_BT_LE=y                         # LE scan and connections
 CONFIG_BT_RFCOMM=y                     # RFCOMM: serial port and audio gateway profiles of BlueZ
 CONFIG_BT_HIDP=y                       # HID over BR/EDR: keyboards and mice (at m it never loads)
+CONFIG_UHID=y                          # /dev/uhid: BlueZ's input-hog hands HID over GATT (LE keyboards, mice) to hid-generic
+CONFIG_INPUT_UINPUT=y                  # /dev/uinput: BlueZ's AVRCP turns a speaker's or headset's play/pause into key events
 CONFIG_POWER_SEQUENCING=y              # at m it holds BT_HCIUART at m
 CONFIG_BT_HCIUART=y                    # HCI UART
 CONFIG_BT_HCIUART_SERDEV=y             # serdev binding
@@ -148,3 +150,9 @@ CONFIG_TUN=y                           # tun/tap interfaces
 CONFIG_IP_ADVANCED_ROUTER=y            # IP_MULTIPLE_TABLES depends on it
 CONFIG_IP_MULTIPLE_TABLES=y            # ip rules: more than one routing table
 CONFIG_IPV6_MULTIPLE_TABLES=y          # the same for IPv6
+# zram: compressed swap in RAM (rootfs: systemd-zram-generator); the rootfs has no swap on disk
+CONFIG_ZRAM=y                          # /dev/zram0
+CONFIG_ZSMALLOC=y                      # zram's allocator (selected by ZRAM)
+CONFIG_ZRAM_BACKEND_ZSTD=y             # zstd: denser than lz4 or lzo-rle (typically 3:1 against 2:1), more RAM saved on a 2.7 GB board
+CONFIG_ZSTD_COMPRESS=y                 # selected by ZRAM_BACKEND_ZSTD
+CONFIG_ZRAM_DEF_COMP_ZSTD=y            # ZRAM_DEF_COMP="zstd": the default before the generator sets it

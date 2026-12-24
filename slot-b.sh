@@ -14,7 +14,7 @@
 #           takes that mark away)
 #
 # write and enter send the disk rootfs to rescue first and stay in a rescue; return ends in the disk rootfs.
-# Without [ip]: 172.16.42.1, then the AX88772E MAC on the Mac's LANs (LAN_MAC in rootfs/config.sh, if set).
+# Without [ip]: 172.16.42.1, then the AX88772E MAC on the host's LANs (LAN_MAC in rootfs/config.sh, if set).
 set -euo pipefail
 usage() { echo "usage: slot-b.sh write [--images <dir>] [ip] | enter [ip] | return [ip]" >&2; exit 2; }
 die() { echo "slot-b: $*" >&2; exit 1; }

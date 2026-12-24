@@ -7,7 +7,7 @@ the image carries no kernel, modules, initramfs-tools or bootloader.
 | Command | Role |
 |---|---|
 | `rootfs/build.sh` | builds `out/rootfs/tf2root.img` (+ `.sha256`, `packages.tsv`) from scratch in Docker (`tf2-rootfs-builder`, privileged, linux/arm64) |
-| `rootfs/check.sh` | offline checks of the image: e2fsck, ext4 features for Linux 6.1, units (`systemd-analyze verify`), sshd, sudo, growfs hookup, `ros2 --help`, GPU, Bluetooth, Wi-Fi and audio userspace and firmware |
+| `rootfs/check.sh` | offline checks of the image: e2fsck, ext4 features for Linux 6.1, units (`systemd-analyze verify`), sshd, sudo, growfs hookup, `ros2 --help`, GPU, Bluetooth, Wi-Fi and audio userspace and firmware, zram swap |
 | `install-rootfs.sh [ip]` | writes the image to `userdata` from the initramfs rescue environment (telnet 23) and verifies it |
 
 Settings (mirror, ROS apt source pin, package list, names, sizes) are in `rootfs/config.sh`; files copied
@@ -80,6 +80,11 @@ into the image are under `rootfs/overlay/`.
 - Board peripherals (`PERIPH_PACKAGES`): libgpiod's tools
   (`gpioinfo`, `gpioget`, `gpioset`, version 1.6) for the named TLMM and expander lines (`lts/README.md`);
   they need root. The UARTs (`/dev/ttyHS2`-`ttyHS4`) belong to `dialout`, which `ubuntu` is in.
+- Swap (`MEMORY_PACKAGES`): systemd-zram-generator makes `/dev/zram0` a swap device at every boot, half the RAM
+  (about 1.3 GB), zstd, priority 100 (`/etc/systemd/zram-generator.conf.d/90-tf2.conf`). There is no swap file or
+  partition on the disk. `sysctl.d/90-tf2-zram.conf` sets `vm.swappiness = 150`, which weighs a page from zram
+  as about three times as fast as a read from the UFS, and `vm.page-cluster = 0` (no swap read-ahead). `swapon`
+  and `zramctl` show the device.
 - Status LEDs (`/etc/tmpfiles.d/tf2-led.conf`), all behind one lens, so colours lit together mix:
 
   | Light | Meaning |

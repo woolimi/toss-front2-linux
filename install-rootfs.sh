@@ -9,7 +9,7 @@
 # Refuses when: the device is not in the rescue environment (PID 1 is not busybox), PARTNAME=userdata
 # matches no partition or more than one, the image is larger than the partition, the image is not the
 # built tf2root ext4 image, or the partition stays mounted. Overwrites the rootfs on userdata.
-# Without [ip]: 172.16.42.1, then the AX88772E MAC on the Mac's LANs (LAN_MAC in rootfs/config.sh, if set).
+# Without [ip]: 172.16.42.1, then the AX88772E MAC on the host's LANs (LAN_MAC in rootfs/config.sh, if set).
 set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/lib/tf2-net.sh"

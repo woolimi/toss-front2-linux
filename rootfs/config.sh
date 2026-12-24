@@ -44,17 +44,17 @@ DATA_LABEL=tf2data             # ext4 on the partition named super, mounted at /
 TARGET_PARTNAME=userdata
 SSH_PUBKEY=$HOME/.ssh/id_ed25519.pub   # read on the Mac at build time, never stored in the repo
 
-# Reaching the device from the Mac (lib/tf2-net.sh)
+# Reaching the device from the host, a Mac or a Linux machine (lib/tf2-net.sh)
 # The MAC of the device's onboard Ethernet adapter (AX88772E), as `ip link show eth0` prints it on the device,
-# lowercase. With it the scripts also find the device on the Mac's LANs; empty: the micro-USB link only.
+# lowercase. With it the scripts also find the device on the host's LANs; empty: the micro-USB link only.
 LAN_MAC=
-USB_IP=172.16.42.1             # the device on the micro-USB NCM link (the Mac is 172.16.42.2)
+USB_IP=172.16.42.1             # the device on the micro-USB NCM link (the host is 172.16.42.2)
 TELNET_PORT=23                 # busybox telnetd in the rescue environment (init: telnetd -p 23)
 # Fixed MACs of the NCM gadget (locally administered), the same in rescue and in the rootfs: macOS sets
 # up a network interface for a MAC it has not seen before only while the Mac is unlocked, so a random
 # MAC per boot loses the link whenever the Mac is locked. build.sh and mkimage.sh copy these two lines
 # to /etc/tf2-usb.conf in the initramfs and the image (with USB_BCD_DEVICE below).
-USB_HOST_ADDR=02:74:66:32:00:01   # the Mac's end of the link
+USB_HOST_ADDR=02:74:66:32:00:01   # the host's end of the link
 USB_DEV_ADDR=02:74:66:32:00:02    # the device's usb0
 # Fixed bcdDevice of the gadget (configfs defaults it to the kernel version, 0x0601 or 0x0618): macOS
 # with "Ask for New Accessories" treats a device whose bcdDevice changed as a new accessory and ignores
@@ -100,6 +100,10 @@ PACKAGES="$PACKAGES $CAMERA_PACKAGES"
 # Board peripherals: libgpiod's tools (gpioinfo, gpioget, gpioset on the named TLMM and expander lines)
 PERIPH_PACKAGES="gpiod"
 PACKAGES="$PACKAGES $PERIPH_PACKAGES"
+# Memory: swap in compressed RAM (systemd-zram-generator, universe; overlay's zram-generator.conf.d), no swap
+# file on the disk
+MEMORY_PACKAGES="systemd-zram-generator"
+PACKAGES="$PACKAGES $MEMORY_PACKAGES"
 # packages that must not end up in the image (glob patterns for dpkg-query); the linux-firmware
 # metapackage would pull every vendor's firmware, linux-firmware-qualcomm-graphics and -wireless above
 # are the GPU, Bluetooth and Wi-Fi parts

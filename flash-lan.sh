@@ -8,7 +8,7 @@
 # and ABL falls back to slot b, the rescue, at 0); slot-mark.py good marks it later.
 # In slot b's rescue (slot-b.sh) it repairs slot a the same way: ABL's fastboot makes slot a active, which
 # starts the trial, so the device must be on the micro-USB link.
-# Without [ip]: 172.16.42.1, then the AX88772E MAC on the Mac's LANs (LAN_MAC in rootfs/config.sh, if set).
+# Without [ip]: 172.16.42.1, then the AX88772E MAC on the host's LANs (LAN_MAC in rootfs/config.sh, if set).
 # All of it runs in the initramfs rescue environment over telnet. When the disk rootfs (Ubuntu) is
 # running instead, it is sent to rescue first (ssh, sudo tf2-rescue); when a rootfs is installed, the
 # new kernel also boots into rescue once (tf2-root rescue-once) for the check, then into the rootfs.

@@ -82,6 +82,41 @@ class Kernel(unittest.TestCase):
         for opt in ('TUN', 'IP_ADVANCED_ROUTER', 'IP_MULTIPLE_TABLES', 'IPV6_MULTIPLE_TABLES'):
             self.assertRegex(k, rf'(?m)^CONFIG_{opt}=y ')
 
+    def test_ble_input_avrcp_keys_and_zram_are_built_in(self):
+        k = read('lts', 'kconfig-required.txt')
+        # UHID: BlueZ's input-hog (HID over GATT); INPUT_UINPUT: its AVRCP media keys
+        for opt in ('UHID', 'INPUT_UINPUT', 'ZRAM', 'ZSMALLOC', 'ZRAM_BACKEND_ZSTD', 'ZRAM_DEF_COMP_ZSTD'):
+            self.assertRegex(k, rf'(?m)^CONFIG_{opt}=y ')
+
+
+class Swap(unittest.TestCase):
+    """zram as the only swap: the generator's package and settings, the reclaim settings, no swap on disk."""
+
+    def settings(self, *p):
+        lines = [l.split('=', 1) for l in read(OVERLAY, 'etc', *p).splitlines()
+                 if '=' in l and not l.startswith('#')]
+        return {k.strip(): v.strip() for k, v in lines}
+
+    def test_generator_package(self):
+        self.assertIn('systemd-zram-generator', config('PACKAGES'))
+        self.assertIn('universe', config('COMPONENTS'))
+
+    def test_one_zram_device_of_half_the_ram_with_zstd(self):
+        conf = read(OVERLAY, 'etc', 'systemd', 'zram-generator.conf.d', '90-tf2.conf')
+        self.assertEqual(re.findall(r'(?m)^\[(.*)\]$', conf), ['zram0'])
+        self.assertEqual(self.settings('systemd', 'zram-generator.conf.d', '90-tf2.conf'),
+                         {'zram-size': 'ram / 2', 'compression-algorithm': 'zstd', 'swap-priority': '100'})
+
+    def test_reclaim_for_swap_in_ram(self):
+        vm = self.settings('sysctl.d', '90-tf2-zram.conf')
+        self.assertEqual(set(vm), {'vm.swappiness', 'vm.page-cluster'})
+        self.assertTrue(100 < int(vm['vm.swappiness']) <= 200)
+        self.assertEqual(vm['vm.page-cluster'], '0')
+
+    def test_no_swap_on_the_disk(self):
+        fstab = [l.split() for l in read(OVERLAY, 'etc', 'fstab').splitlines() if l and not l.startswith('#')]
+        self.assertNotIn('swap', [f[2] for f in fstab])
+
 
 if __name__ == '__main__':
     unittest.main()

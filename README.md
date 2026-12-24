@@ -10,7 +10,7 @@ the payments. This repository replaces its Android system with mainline Linux an
 - a small initramfs that starts Ubuntu from the `userdata` partition, or a rescue shell reachable over
   the micro-USB link or the LAN when there is nothing to start;
 - slot a for Ubuntu and slot b for a rescue the bootloader falls back to when a new kernel fails;
-- a base Ubuntu 24.04 arm64 image with ssh, networking, GPU and audio userspace and ROS 2 Jazzy `ros-base`, built
+- a base Ubuntu 24.04 arm64 image with ssh, networking, GPU and audio userspace, swap in compressed RAM (zram) and ROS 2 Jazzy `ros-base`, built
   from scratch in Docker; it shows nothing on the panel by itself;
 - scripts that flash the kernel over the network with a trial boot, install the image, switch slots and
   recover.
@@ -50,7 +50,8 @@ The details, with the evidence for each block, are in [lts/README.md](lts/README
 ## Prerequisites
 
 - A Toss Front 2 and a micro-USB cable that carries data.
-- A Mac with Apple silicon, Docker Desktop, git and Python 3; the scripts use macOS commands.
+- A Mac with Apple silicon, Docker Desktop, git and Python 3; the scripts use macOS commands. Flashing a kernel
+  also works from a Linux host with NetworkManager ([manual, step 1](docs/manual.md#1-host-tools)).
 - A stock version the unlock works on: 1.603.10 and 1.607.1 are tested, versions from 1.609.1 on are
   reported not to work.
 - An EDL client for Qualcomm devices and a firehose loader for this device, to read the stock partitions,
