@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-2.0
+# Excerpt of sound/soc/codecs/Makefile, Linux 6.18.69
+
+obj-$(CONFIG_SND_SOC_BD28623)	+= snd-soc-bd28623.o
+obj-$(CONFIG_SND_SOC_BT_SCO)	+= snd-soc-bt-sco.o
+obj-$(CONFIG_SND_SOC_CHV3_CODEC) += snd-soc-chv3-codec.o

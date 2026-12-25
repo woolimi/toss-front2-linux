@@ -26,6 +26,23 @@ patch/gpucc-khaje.c
     Based on Linux's drivers/clk/qcom/gpucc-sm6115.c, with the PLL configuration and rates of the
     vendor kernel's gpucc-khaje.c. GPL-2.0-only, as both.
 
+patch/apply-slimbus-khaje.py, patch/slim-enum.c
+    The message memory in the LPASS follows the vendor kernel's drivers/dma/qcom/bam_dma.c and
+    drivers/slimbus/qcom-ngd-ctrl.c (msm-5.15), the register numbers its
+    drivers/bluetooth/btfm_slim_slave.h (msm-4.19). GPL-2.0-only and GPL-2.0; copyright The Linux
+    Foundation and Qualcomm Innovation Center, Inc.
+
+patch/wcn3988-sco.c, patch/apply-bt-sco-khaje.py
+    The port registers, their values and the start order follow the vendor kernel's
+    drivers/bluetooth/btfm_slim.c, btfm_slim_slave.c and btfm_slim_slave.h (msm-4.19). GPL-2.0-only;
+    copyright The Linux Foundation. The AudioReach module and parameter IDs are those of
+    spf/api/modules/slimbus_api.h in Audioreach/audioreach-graphservices (BSD-3-Clause; copyright
+    Qualcomm Technologies, Inc.).
+
+rootfs/topology/subgraph-device-slimbus-capture.m4
+    Based on subgraph-device-codec-dma-capture.m4 and module_codec_dma.m4 of
+    linux-msm/audioreach-topology. BSD-3-Clause; copyright Linaro Ltd.
+
 patch/apply-*.py
     Carry fragments of the Linux kernel sources they edit, GPL-2.0 as those files.
 

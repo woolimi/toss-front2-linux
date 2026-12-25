@@ -69,12 +69,22 @@ class ApplyHciQcaDefer(unittest.TestCase):
         self.assertIn('\t\tset_bit(QCA_POWERING_ON, &qca->flags);\n\t\tret = qca_regulator_init(hu);\n'
                       '\t\tclear_bit(QCA_POWERING_ON, &qca->flags);\n', s)
 
-    def test_build_sh_check_matches_the_patched_tree(self):
-        m = re.search(r'grep -q "(.+)" drivers/bluetooth/hci_qca\.c', read('build.sh'))
-        self.assertTrue(m)
-        self.assertNotIn(m.group(1), open(self.c).read())
+    def test_wcn3988_has_a_data_path_and_keeps_its_other_quirks(self):
         run_patch(self.tree)
-        self.assertIn(m.group(1), open(self.c).read())
+        s = open(self.c).read()
+        chip = block(s, s.index('qca_soc_data_wcn3988'))
+        self.assertIn('\t.capabilities = QCA_CAP_HFP_HW_OFFLOAD,', chip)
+        self.assertIn('\t.num_vregs = 4,', chip)
+
+    def test_build_sh_checks_match_the_patched_tree(self):
+        checks = re.findall(r'grep -q "(.+)" drivers/bluetooth/hci_qca\.c', read('build.sh'))
+        self.assertEqual(len(checks), 2)
+        found = lambda c: subprocess.run(['grep', '-q', c, self.c]).returncode == 0
+        for c in checks:
+            self.assertFalse(found(c), c)
+        run_patch(self.tree)
+        for c in checks:
+            self.assertTrue(found(c), c)
 
     def test_second_run_changes_nothing(self):
         run_patch(self.tree)
@@ -180,6 +190,12 @@ class RootfsBluetooth(unittest.TestCase):
         script = read('rootfs', 'overlay', 'usr', 'local', 'sbin', 'tf2-bluetooth')
         self.assertIn('echo 0 > /sys/module/hci_uart/parameters/qca_defer\n', script)
         self.assertTrue(os.access(os.path.join(ROOT, 'rootfs/overlay/usr/local/sbin/tf2-bluetooth'), os.X_OK))
+
+    def test_bluetoothd_switches_the_offload_codecs_on(self):
+        conf = read('rootfs', 'overlay', 'etc', 'systemd', 'system', 'bluetooth.service.d', 'tf2-offload-codecs.conf')
+        # the UUID of net/bluetooth/mgmt.c's offload_codecs_uuid; no other experimental feature
+        self.assertTrue(conf.endswith('[Service]\nExecStart=\nExecStart=/usr/libexec/bluetooth/bluetoothd '
+                                      '--kernel=a6695ace-ee7f-4fb9-881a-5fac66c629af\n'))
 
 
 if __name__ == '__main__':

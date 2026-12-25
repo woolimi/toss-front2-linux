@@ -47,7 +47,7 @@ if [ -n "$KREQ_LTS" ]; then
   # the panel driver, the PM6125 backlight PWM, khaje's display clock, UBWC and msm fixes, its GPU
   # clock controller and Adreno changes, hci_qca's deferred binding and power-on noise filter, khaje's
   # PD mapper entry, the touch reset wait, its audio pieces, the camera's (AW95016 driver, camss sm6115 and its CSIPHY lanes,
-  # gc05a2 powerdown and chip ID at probe), its offline ISP and khaje's GCC PLLs; lts/fetch-kernel.sh applies them; each
+  # gc05a2 powerdown and chip ID at probe), its offline ISP, khaje's GCC PLLs, its SLIMbus memory and Bluetooth SCO capture; lts/fetch-kernel.sh applies them; each
   # check looks for the last edit of its script in that file, and a script stops at the first edit it
   # cannot make
   cmp -s $T/patch/panel-kd070d76.c drivers/gpu/drm/panel/panel-kd070d76.c &&
@@ -72,6 +72,8 @@ if [ -n "$KREQ_LTS" ]; then
     { echo "adreno khaje patch missing: run patch/apply-adreno-khaje.py on this tree"; exit 1; }
   grep -q "set_bit(QCA_POWERING_ON, &qca->flags);" drivers/bluetooth/hci_qca.c ||
     { echo "hci_qca patch missing: run patch/apply-hci-qca.py on this tree"; exit 1; }
+  grep -q "\.capabilities = QCA_CAP_HFP_HW_OFFLOAD,.*data path 1 " drivers/bluetooth/hci_qca.c ||
+    { echo "hci_qca patch stale: run patch/apply-hci-qca.py on this tree"; exit 1; }
   grep -q '"qcom,khaje", .data = sm6115_domains' drivers/soc/qcom/qcom_pd_mapper.c ||
     { echo "qcom_pd_mapper khaje patch missing: run patch/apply-pd-mapper-khaje.py on this tree"; exit 1; }
   grep -q 'BUFFER_BYTES_MIN, PLAYBACK_BUFFER_BYTES_MAX);' sound/soc/qcom/qdsp6/q6apm-dai.c ||
@@ -95,6 +97,16 @@ if [ -n "$KREQ_LTS" ]; then
     { echo "gcc khaje patch missing or stale: run patch/apply-gcc-khaje.py on this tree"; exit 1; }
   grep -q '\.egpio_func = 10,' drivers/pinctrl/qcom/pinctrl-sm6115.c ||
     { echo "tlmm khaje patch missing: run patch/apply-tlmm-khaje.py on this tree"; exit 1; }
+  cmp -s $T/patch/slim-enum.c drivers/slimbus/slim-enum.c &&
+    grep -q 'fifo_virt .. bdev->remote_fifo' drivers/dma/qcom/bam_dma.c &&
+    grep -q '"slimbus_remote_mem"' drivers/slimbus/qcom-ngd-ctrl.c &&
+    grep -q 'disable_stream = qcom_slim_ngd_disable_stream;' drivers/slimbus/qcom-ngd-ctrl.c &&
+    grep -q "slim-enum.o" drivers/slimbus/Makefile ||
+    { echo "slimbus khaje patch missing or stale: run patch/apply-slimbus-khaje.py on this tree"; exit 1; }
+  cmp -s $T/patch/wcn3988-sco.c sound/soc/codecs/wcn3988-sco.c &&
+    grep -q 'rate->min = rate->max = 8000;' sound/soc/qcom/sc8280xp.c &&
+    grep -q "wcn3988-sco.o" sound/soc/codecs/Makefile ||
+    { echo "bt sco patch missing or stale: run patch/apply-bt-sco-khaje.py on this tree"; exit 1; }
 fi
 ./scripts/config -e ARCH_QCOM -e PINCTRL_SM6125 -e SM_GCC_6125 -e PINCTRL_SM6115 -e SM_GCC_6115 -e QCOM_WDT -e LEDS_GPIO -e LEDS_TRIGGER_HEARTBEAT -e FB_SIMPLE -e FRAMEBUFFER_CONSOLE -e PSTORE -e PSTORE_RAM -e PSTORE_CONSOLE -d PSTORE_COMPRESS -e GPIO_SYSFS -e EXPERT -e USB_ROLE_SWITCH -e USB_DWC3_DUAL_ROLE -e USB_XHCI_HCD -e USB_XHCI_PLATFORM -e USB_USBNET -e USB_NET_AX88179_178A -e USB_NET_CDC_NCM -e USB_NET_CDC_ETHER -e SPMI -e SPMI_MSM_PMIC_ARB -e MFD_SPMI_PMIC -e DEBUG_FS -e REGMAP_SPMI -e SCSI -e BLK_DEV_SD -e SCSI_UFSHCD -e SCSI_UFSHCD_PLATFORM -e SCSI_UFS_QCOM -e PHY_QCOM_QMP -e PHY_QCOM_QMP_UFS -e EFI_PARTITION -e PARTITION_ADVANCED -e EXT4_FS -e MFD_SYSCON -e POWER_RESET -e REBOOT_MODE -e SYSCON_REBOOT_MODE -e DEVMEM \
   -e USB_DWC3 -e USB_DWC3_QCOM -e USB_DWC3_DUAL_ROLE -e PHY_QCOM_QUSB2 -e PHY_QCOM_USB_SNPS_FEMTO_V2 -e USB_GADGET -e USB_LIBCOMPOSITE \

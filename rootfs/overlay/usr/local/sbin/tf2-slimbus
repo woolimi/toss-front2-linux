@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Arm the SLIMbus controller now that the ADSP, which manages the bus, runs. The kernel's driver leaves the
+# controller alone until its parameter armed is set (patch/apply-slimbus-khaje.py). The bus powers down by itself
+# while nobody captures. With /etc/tf2-slimbus-off on this filesystem the unit is skipped. There is no way back
+# but a reboot: unbinding the driver is not safe, so the unit has no stop command.
+set -eu
+DEV=/sys/bus/platform/devices/a5c0000.slim-ngd
+TIMEOUT=10   # seconds for the ADSP to offer the bus
+[ -e $DEV ] || { echo "tf2-slimbus: no SLIMbus controller in the device tree" >&2; exit 1; }
+adsp=
+for d in /sys/class/remoteproc/*; do
+  [ -e "$d/name" ] || continue  # no match for the glob
+  [ "$(cat "$d/name")" = adsp ] && adsp=$(cat "$d/state") && break
+done
+[ "$adsp" = running ] || { echo "tf2-slimbus: the ADSP is ${adsp:-missing}, not running; not armed" >&2; exit 1; }
+if [ ! -e $DEV/driver ]; then  # else already armed
+  echo 1 > /sys/module/slim_qcom_ngd_ctrl/parameters/armed
+  echo ${DEV##*/} > /sys/bus/platform/drivers/qcom,slim-ngd-ctrl/bind
+fi
+i=0
+while [ ! -e /sys/bus/slimbus/devices/217:220:1:0 ]; do
+  i=$((i + 1))
+  [ $i -le $((TIMEOUT * 10)) ] || { echo "tf2-slimbus: the controller did not register" >&2; exit 1; }
+  sleep 0.1
+done
+echo "tf2-slimbus: controller up"

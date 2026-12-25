@@ -80,10 +80,12 @@ check "systemd-analyze verify tf2 units" inroot systemd-analyze verify --man=no 
   /etc/systemd/system/tf2-usb-gadget.service /etc/systemd/system/tf2-ssh-hostkeys.service \
   /etc/systemd/system/tf2-build-stamp.service /etc/systemd/system/tf2-cpufreq.service \
   /etc/systemd/system/tf2-bluetooth.service /etc/systemd/system/rmtfs.service \
-  /etc/systemd/system/tqftpserv.service /etc/systemd/system/tf2-adsp.service systemd-networkd-wait-online.service
+  /etc/systemd/system/tqftpserv.service /etc/systemd/system/tf2-adsp.service \
+  /etc/systemd/system/tf2-slimbus.service systemd-networkd-wait-online.service
 for u in systemd-networkd.service systemd-resolved.service systemd-timesyncd.service avahi-daemon.service \
          tf2-usb-gadget.service tf2-ssh-hostkeys.service tf2-build-stamp.service tf2-cpufreq.service \
-         tf2-bluetooth.service bluetooth.service rmtfs.service tqftpserv.service iwd.service tf2-adsp.service; do
+         tf2-bluetooth.service bluetooth.service rmtfs.service tqftpserv.service iwd.service tf2-adsp.service \
+         tf2-slimbus.service; do
   check "enabled $u" test "$(inroot systemctl is-enabled $u 2>&1)" = enabled
 done
 for u in getty@tty1.service lttng-sessiond.service e2scrub_reap.service e2scrub_all.timer apt-daily.timer \
@@ -155,6 +157,7 @@ fi
 # qca/apnv<rom>.bin; the kernel reads the zstd files), and tf2-bluetooth against a fake sysfs: a WCN
 # serdev device, another serdev device, the parameter and drivers_probe
 check "bluetoothd" test -x $M/usr/libexec/bluetooth/bluetoothd
+check "bluetooth.service runs the package's bluetoothd, with the option --kernel" sh -c "grep -qx 'ExecStart=/usr/libexec/bluetooth/bluetoothd' $M/usr/lib/systemd/system/bluetooth.service && grep -q '^ExecStart=/usr/libexec/bluetooth/bluetoothd --kernel=' $M/etc/systemd/system/bluetooth.service.d/tf2-offload-codecs.conf && chroot $M /usr/libexec/bluetooth/bluetoothd --help | grep -q -- --kernel"
 check "bluetoothctl and btmgmt" test -x $M/usr/bin/bluetoothctl -a -x $M/usr/bin/btmgmt
 for f in apbtfw10.tlv apbtfw11.tlv apnv10.bin apnv11.bin; do
   check "qca/$f.zst (linux-firmware-qualcomm-wireless)" test -s $M/usr/lib/firmware/qca/$f.zst
@@ -216,7 +219,7 @@ check "UCM speaker gain at boot -34 dB" grep -q "cset \"name='RX_RX2 Digital Vol
 tplg=$M/usr/lib/firmware/$TOPOLOGY_FIRMWARE
 check "topology $TOPOLOGY_FIRMWARE" test -s $tplg
 alsatplg -d $tplg -o /tmp/tplg-decoded.conf >/dev/null 2>&1
-for n in "stream_name 'MultiMedia1 Playback'" "stream_name 'MultiMedia2 Capture'" "'RX_CODEC_DMA_RX_0 Audio Mixer' {" "'MultiMedia2 Mixer' {"; do
+for n in "stream_name 'MultiMedia1 Playback'" "stream_name 'MultiMedia2 Capture'" "'RX_CODEC_DMA_RX_0 Audio Mixer' {" "'MultiMedia2 Mixer' {" "'MultiMedia3 Mixer' {"; do
   check "topology has $n" grep -q "$n" /tmp/tplg-decoded.conf
 done
 check "tf2-adsp.service only with the AudioReach DT" grep -qx 'ConditionPathExists=/sys/firmware/devicetree/base/soc@0/remoteproc@a400000/glink-edge/gpr' $M/etc/systemd/system/tf2-adsp.service
@@ -237,6 +240,8 @@ check "tf2-adsp leaves a running ADSP alone" sh -c "chroot $M sh /tmp/adsp-nosta
 rp_sys
 check "tf2-adsp fails when the ADSP does not reach running" sh -c "! chroot $M sh /tmp/adsp-nostart.sh 2>$M/tmp/adsp.err && grep -q 'remoteproc1 is start, not running' $M/tmp/adsp.err"
 rm -rf $fs/class/remoteproc/remoteproc1
+check "tf2-slimbus.service only with the arming parameter, skipped by /etc/tf2-slimbus-off" test "$(grep -c -x -e 'ConditionPathExists=/sys/module/slim_qcom_ngd_ctrl/parameters/armed' -e 'ConditionPathExists=!/etc/tf2-slimbus-off' $M/etc/systemd/system/tf2-slimbus.service)" = 2
+check "tf2-slimbus leaves a device without the controller alone" sh -c "! chroot $M /usr/local/sbin/tf2-slimbus 2>$M/tmp/slim.err && grep -q 'no SLIMbus controller' $M/tmp/slim.err"
 check "tf2-adsp fails without an ADSP" sh -c "! chroot $M sh /tmp/adsp.sh 2>$M/tmp/adsp.err && grep -q 'no remoteproc named adsp' $M/tmp/adsp.err"
 rm -rf $fs
 

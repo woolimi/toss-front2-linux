@@ -124,6 +124,12 @@ CONFIG_SND_SOC_LPASS_VA_MACRO=y        # VA macro
 CONFIG_SND_SOC_WCD937X_SDW=y           # WCD9370 codec
 CONFIG_SND_SOC_AW8738=y                # speaker amplifier, one-wire pulse mode on gpio107
 CONFIG_SND_USB_AUDIO=y                 # USB audio class: microphones, speakers, headsets on the internal hub
+# SLIMbus to the WCN3988's audio ports: the controller binds only when armed (patch/apply-slimbus-khaje.py)
+CONFIG_SLIMBUS=y                       # SLIMbus core
+CONFIG_SLIM_QCOM_NGD_CTRL=y            # the application processor's side of the controller (qcom,slim-ngd-v1.5.0)
+CONFIG_QCOM_BAM_DMA=y                  # its message queues
+CONFIG_SLIM_ENUM_DEBUGFS=y             # /sys/kernel/debug/slim-enum (patch/slim-enum.c)
+CONFIG_SND_SOC_WCN3988_SCO=y           # the chip's SCO port as a codec (patch/wcn3988-sco.c)
 # PMIC and cameras (front camera 0 on): GC05A2 on CCI, CSIPHY 0, CSID and TFE 0 (patch/apply-camera-khaje.py)
 CONFIG_QCOM_SPMI_ADC5=y                # PM6125 ADC
 CONFIG_QCOM_SPMI_TEMP_ALARM=y          # PM6125 die temperature, PM8008 temperature alarm

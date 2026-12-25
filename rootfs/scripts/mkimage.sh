@@ -22,7 +22,7 @@ echo "$ROS_APT_SOURCE_SHA256  $STAGE/ros2-apt-source.deb" | sha256sum -c --quiet
 curl -fsSL -o "$STAGE/audioreach-topology.tar.gz" "$AUDIOREACH_TOPOLOGY_URL"
 echo "$AUDIOREACH_TOPOLOGY_SHA256  $STAGE/audioreach-topology.tar.gz" | sha256sum -c --quiet || die "audioreach-topology sha256 mismatch"
 mkdir "$STAGE/art"; tar xzf "$STAGE/audioreach-topology.tar.gz" --strip-components=1 -C "$STAGE/art"
-m4 -I "$STAGE/art" /tf2/rootfs/topology/Toss-Front2.m4 > "$STAGE/tplg.conf"
+m4 -I "$STAGE/art" -I /tf2/rootfs/topology /tf2/rootfs/topology/Toss-Front2.m4 > "$STAGE/tplg.conf"
 alsatplg -c "$STAGE/tplg.conf" -o "$STAGE/tplg.bin" 2>"$STAGE/alsatplg.log" || { cat "$STAGE/alsatplg.log"; die "alsatplg failed"; }
 cp -r --no-preserve=ownership /tf2/rootfs/overlay "$STAGE/overlay"
 chown -R root:root "$STAGE/overlay"

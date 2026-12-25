@@ -28,7 +28,7 @@ ln -sfn /run/tf2-build-stamp /etc/build-stamp
 systemctl enable systemd-networkd.service systemd-resolved.service systemd-timesyncd.service \
   avahi-daemon.service tf2-usb-gadget.service tf2-ssh-hostkeys.service tf2-build-stamp.service \
   tf2-cpufreq.service tf2-bluetooth.service bluetooth.service rmtfs.service tqftpserv.service iwd.service \
-  tf2-adsp.service
+  tf2-adsp.service tf2-slimbus.service
 # Off: the login prompt on the panel, LTTng's session daemon (ROS 2 brings it; `sudo systemctl start
 # lttng-sessiond` before a trace), e2scrub, which works on LVM volumes only, and the timers that fetch package lists
 # and Ubuntu's news by themselves

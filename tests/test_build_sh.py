@@ -17,7 +17,7 @@ BUILD_IMAGE = 'tf2-build'
 _spec = importlib.util.spec_from_file_location('kconfig_req', os.path.join(ROOT, 'kconfig-req.py'))
 kr = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(kr)
-REPO_FILES = ['build.sh', 'kconfig-req.py', 'patch/panel-kd070d76.c', 'patch/gpucc-khaje.c', 'patch/gpio-aw95016.c', 'patch/ope/v4l2-isp.c', 'patch/ope/split.h', 'kconfig-required.txt', 'dtb-compat.py', 'stock-dtbo-labels.txt',
+REPO_FILES = ['build.sh', 'kconfig-req.py', 'patch/panel-kd070d76.c', 'patch/gpucc-khaje.c', 'patch/gpio-aw95016.c', 'patch/ope/v4l2-isp.c', 'patch/ope/split.h', 'patch/slim-enum.c', 'patch/wcn3988-sco.c', 'kconfig-required.txt', 'dtb-compat.py', 'stock-dtbo-labels.txt',
               'dtbo-min.dts', 'init', 'tf2-root', 'tf2-reboot', 'tf2-reboot-arg.c', 'tf2-wdt-release', 'rootfs/config.sh', 'sm6225-toss-front2.dts',
               'lts/kernel.env', 'lts/kconfig-required.txt', 'lts/kconfig-unused.txt', 'lts/sm6225-toss-front2.dts']
 # every stub logs its command line; make leaves the files a kernel build leaves, mkbootimg and dtc -o
@@ -156,7 +156,8 @@ class BuildRun(unittest.TestCase):
             # what patch/apply-hci-qca.py leaves in the tree
             os.makedirs(os.path.join(k, 'drivers/bluetooth'))
             with open(os.path.join(k, 'drivers/bluetooth/hci_qca.c'), 'w') as f:
-                f.write('\t\tset_bit(QCA_POWERING_ON, &qca->flags);\n')
+                f.write('\t\tset_bit(QCA_POWERING_ON, &qca->flags);\n'
+                        '\t.capabilities = QCA_CAP_HFP_HW_OFFLOAD,\t/* tf2: SCO audio on the SLIMbus port, data path 1 */\n')
             # what patch/apply-camera-khaje.py leaves in the tree
             for d in ('drivers/gpio', 'drivers/media/platform/qcom/camss', 'drivers/media/i2c'):
                 os.makedirs(os.path.join(k, d))
@@ -186,6 +187,21 @@ class BuildRun(unittest.TestCase):
             os.makedirs(os.path.join(k, 'drivers/pinctrl/qcom'))
             with open(os.path.join(k, 'drivers/pinctrl/qcom/pinctrl-sm6115.c'), 'w') as f:
                 f.write('\t.egpio_func = 10,\n')
+            # what patch/apply-slimbus-khaje.py leaves in the tree
+            for d in ('drivers/slimbus', 'drivers/dma/qcom'):
+                os.makedirs(os.path.join(k, d))
+            shutil.copy(os.path.join(ROOT, 'patch', 'slim-enum.c'), os.path.join(k, 'drivers/slimbus'))
+            for path, line in (('drivers/dma/qcom/bam_dma.c', 'fifo_virt || bdev->remote_fifo'),
+                               ('drivers/slimbus/qcom-ngd-ctrl.c', '"slimbus_remote_mem"\n'
+                                'disable_stream = qcom_slim_ngd_disable_stream;'),
+                               ('drivers/slimbus/Makefile', 'slim-enum.o'),
+                               # what patch/apply-bt-sco-khaje.py leaves in the tree
+                               ('sound/soc/qcom/sc8280xp.c', 'rate->min = rate->max = 8000;'),
+                               ('sound/soc/codecs/Makefile', 'wcn3988-sco.o')):
+                os.makedirs(os.path.dirname(os.path.join(k, path)), exist_ok=True)
+                with open(os.path.join(k, path), 'w') as f:
+                    f.write(line + '\n')
+            shutil.copy(os.path.join(ROOT, 'patch', 'wcn3988-sco.c'), os.path.join(k, 'sound/soc/codecs'))
             with open(os.path.join(k, '.config'), 'w') as f:
                 f.write(config)
         for out in ('out', 'out-lts'):
@@ -395,7 +411,8 @@ class FetchKernel(unittest.TestCase):
                   'apply-lpg-pm6125.py', 'apply-ilitek-reset.py', 'apply-dispcc-sm6375.py', 'apply-ubwc-khaje.py',
                   'apply-msm-display.py', 'apply-gpucc-khaje.py', 'apply-adreno-khaje.py',
                   'apply-hci-qca.py', 'apply-pd-mapper-khaje.py', 'apply-audio-khaje.py',
-                  'apply-camera-khaje.py', 'apply-ope-khaje.py', 'apply-gcc-khaje.py', 'apply-tlmm-khaje.py'):   # stand-ins that record the tree
+                  'apply-camera-khaje.py', 'apply-ope-khaje.py', 'apply-gcc-khaje.py', 'apply-tlmm-khaje.py',
+                  'apply-slimbus-khaje.py', 'apply-bt-sco-khaje.py'):   # stand-ins that record the tree
             with open(os.path.join(self.w, 'tf2/patch', p), 'w') as f:
                 f.write(f'import sys\nopen(sys.argv[1] + "/{p}.ran", "w").close()\n')
         with open(os.path.join(self.w, 'tar/linux-9.9.9/Makefile'), 'w') as f:
@@ -423,12 +440,12 @@ class FetchKernel(unittest.TestCase):
         tree = os.path.join(self.w, 'src', 'linux-9.9.9')
         self.assertEqual(sorted(os.listdir(tree)),
                          ['Makefile', 'apply-adreno-khaje.py.ran', 'apply-audio-khaje.py.ran', 'apply-boot-wdt.py.ran',
-                          'apply-camera-khaje.py.ran', 'apply-cpuidle-default-off.py.ran',
+                          'apply-bt-sco-khaje.py.ran', 'apply-camera-khaje.py.ran', 'apply-cpuidle-default-off.py.ran',
                           'apply-dispcc-sm6375.py.ran', 'apply-gcc-khaje.py.ran', 'apply-gpucc-khaje.py.ran',
                           'apply-hci-qca.py.ran',
                           'apply-ilitek-reset.py.ran', 'apply-lpg-pm6125.py.ran', 'apply-msm-display.py.ran', 'apply-ope-khaje.py.ran',
                           'apply-panel-kd070d76.py.ran', 'apply-pd-mapper-khaje.py.ran',
-                          'apply-tlmm-khaje.py.ran', 'apply-ubwc-khaje.py.ran'])
+                          'apply-slimbus-khaje.py.ran', 'apply-tlmm-khaje.py.ran', 'apply-ubwc-khaje.py.ran'])
         self.assertEqual(sorted(os.listdir(os.path.join(self.w, 'src'))), ['linux-9.9.9', 'linux-9.9.9.tar.xz'])
         listed = sorted(os.listdir(tree))
         r2 = self.fetch(sha)                                       # second run: nothing to fetch

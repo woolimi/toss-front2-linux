@@ -36,4 +36,6 @@ python3 $T/patch/apply-camera-khaje.py /src/linux-$KVER
 python3 $T/patch/apply-ope-khaje.py /src/linux-$KVER
 python3 $T/patch/apply-gcc-khaje.py /src/linux-$KVER
 python3 $T/patch/apply-tlmm-khaje.py /src/linux-$KVER
+python3 $T/patch/apply-slimbus-khaje.py /src/linux-$KVER
+python3 $T/patch/apply-bt-sco-khaje.py /src/linux-$KVER
 echo "linux-$KVER ready"

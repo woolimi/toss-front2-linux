@@ -1941,6 +1941,59 @@
 	};
 };
 
+/*
+ * SLIMbus between the LPASS and the WCN3988's audio ports (stock slim@a5c0000, bamdma@0xa584000 and
+ * btfmslim-driver "slim217,221"). The ADSP owns the bus, its clocks and its pins; the application
+ * processor has one satellite device on it (NGD 1) with two message queues, BAM pipes 3 and 4 in
+ * execution environment 1. The BAM has no SMMU stream: descriptor FIFOs and message buffers sit in LPASS
+ * memory, the second reg of each node (patch/apply-slimbus-khaje.py). The controller's driver binds only
+ * when armed, which tf2-slimbus.service of the rootfs does once the ADSP runs. The chip has two devices on the bus, the interface
+ * (index 0) and the ported generic one (index 1). They enumerate with product code 0x220; stock describes
+ * the generic one with 0x221, which is not on the bus.
+ */
+&soc {
+	slimbam: dma-controller@a584000 {
+		compatible = "qcom,bam-v1.7.0";
+		reg = <0x0 0x0a584000 0x0 0x20000>,
+		      <0x0 0x0a66f000 0x0 0x1000>;
+		reg-names = "bam", "bam_remote_mem";
+		interrupts = <GIC_SPI 284 IRQ_TYPE_LEVEL_HIGH>;
+		#dma-cells = <1>;
+		qcom,controlled-remotely;
+		num-channels = <31>;
+		qcom,ee = <1>;
+		qcom,num-ees = <2>;
+	};
+
+	slim: slim-ngd@a5c0000 {
+		compatible = "qcom,slim-ngd-v1.5.0";
+		reg = <0x0 0x0a5c0000 0x0 0x2c000>,
+		      <0x0 0x0a66e000 0x0 0x1000>;
+		reg-names = "ctrl", "slimbus_remote_mem";
+		interrupts = <GIC_SPI 283 IRQ_TYPE_LEVEL_HIGH>;
+		dmas = <&slimbam 3>, <&slimbam 4>;
+		dma-names = "rx", "tx";
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		slim@1 {
+			reg = <1>;
+			#address-cells = <2>;
+			#size-cells = <0>;
+
+			wcn3988_ifd: ifd@0,0 {
+				compatible = "slim217,220";
+				reg = <0 0>;
+			};
+
+			wcn3988_slim: codec@1,0 {
+				compatible = "slim217,220";
+				reg = <1 0>;
+			};
+		};
+	};
+};
+
 / {
 	/*
 	 * WCD9370 (stock wcd937x-codec, SoundWire slaves 0x...0224 RX and 0x...0223 TX): reset on gpio92,
@@ -1997,6 +2050,14 @@
 	 * (rootfs/topology). The microphone inputs are the stock routing's analog ones (AMIC1-3, each with
 	 * its mic bias); stock leaves the DMIC pins unclaimed.
 	 */
+	/* the WCN3988's SCO port on SLIMbus (stock btfmslim-driver), patch/wcn3988-sco.c */
+	bt_sco_codec: bt-sco-codec {
+		compatible = "qcom,wcn3988-sco";
+		slim-codec-dev = <&wcn3988_slim>;
+		slim-ifc-dev = <&wcn3988_ifd>;
+		#sound-dai-cells = <0>;
+	};
+
 	sound {
 		compatible = "qcom,khaje-sndcard";
 		model = "Toss-Front2";
@@ -2037,6 +2098,23 @@
 
 			cpu {
 				sound-dai = <&q6apmbedai TX_CODEC_DMA_TX_3>;
+			};
+
+			platform {
+				sound-dai = <&q6apm>;
+			};
+		};
+
+		/* the headset's microphone (stock SLIM-DEV1-TX-7); runs only with SLIMbus armed and Bluetooth on */
+		bt-sco-capture-dai-link {
+			link-name = "BT SCO Capture";
+
+			codec {
+				sound-dai = <&bt_sco_codec>;
+			};
+
+			cpu {
+				sound-dai = <&q6apmbedai SLIMBUS_7_TX>;
 			};
 
 			platform {

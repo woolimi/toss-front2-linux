@@ -52,12 +52,14 @@ Bluetooth chip's `local-bd-address` and `WIFI_ADDR` as the Wi-Fi node's `local-m
 | `apply-msm-display.py` | splash handover, MDSS kept on from its probe until the handover, DSI PHY state at probe, PHY divider read-back, fbdev flag |
 | `apply-gpucc-khaje.py` | adds `gpucc-khaje.c` (`SM_GPUCC_KHAJE`, `qcom,khaje-gpucc`); Zonda PLL L value and rate read-back for a negative alpha |
 | `apply-adreno-khaje.py` | khaje's A610 speed-bin fuses 235 and 216; the fbdev client's open does not start the GPU |
-| `apply-hci-qca.py` | `hci_uart.qca_defer`: hci_qca rejects its devices while it is set; bytes received during the power-on sequence are dropped |
+| `apply-hci-qca.py` | `hci_uart.qca_defer`: hci_qca rejects its devices while it is set; bytes received during the power-on sequence are dropped; the WCN3988 has an HCI data path for SCO audio (1), which `BT_CODEC` can choose |
 | `apply-pd-mapper-khaje.py` | SM6115's protection domains for the root compatible `qcom,khaje` in the in-kernel PD mapper |
 | `apply-audio-khaje.py` | `qcom,sm6115-lpass-rx-macro` (as mainline after 6.18); `qcom,khaje-adsp-pas`, SM6115's ADSP without the automatic start; `qcom,khaje-sndcard` (driver name `khaje`) in the AudioReach machine driver; SoundWire peripherals' status handed to the bus core after the controller's enumeration; playback buffers up to 384 KiB (the khaje DSP maps no more); a `CLSH Switch` for the WCD9370 class-H port (as wcd938x), which is a full data port on the RX half (its `DPn_HCtrl` programmed); the RX macro AUX delay-Z bit set and its high-pass filter on from probe; the stock khaje SoundWire master settings (SSP period, 3 command retries, interrupt enables); the stock AUX PDM watchdog and bandgap trim; `RX HPH Mode` names in the order of the class-H modes (index 0, `CLS_H_NORMAL`, still selects CLS_AB as upstream); the stock amplifier pulse train (5 us edges, no settle delay); class-H turned off at the end of a stream on the v3 codecs (`wcd-clsh-v2.c` skipped the POST_PA disable of the state it held); no master word length write for SoundWire ports without a DT word length, and the WCD9370 LO port's word length read-only |
 | `apply-camera-khaje.py` | adds `gpio-aw95016.c` (`GPIO_AW95016`, `awinic,aw95016`); `qcom,sm6115-camss`, qcm2290's tables with khaje's CSIPHY rails and the stock CSIPHY v1.2.1 D-PHY lane settings; an optional powerdown line for `gc05a2` and its chip ID read at probe |
 | `apply-gcc-khaje.py` | `qcom,khaje-gcc` in `gcc-sm6115`: khaje's PLL types (GPLL0, 3, 4, 6, 7 fixed Lucid; GPLL8, 10, 11 Lucid and GPLL9 Zonda with the stock configurations); the camera MCLK table for GPLL9 and the OPE clock table for GPLL8; the UFS ICE clock is not turned off as unused |
 | `apply-ope-khaje.py` | adds the OPE driver (`ope/`: `VIDEO_QCOM_CAMSS_OPE`, linux-media series v14 by Loic Poulain) and the `v4l2-isp` helpers of 7.4 it uses; `qcom,khaje-camss-ope` with the stock bus clock rates while a stream runs; stripes that keep the scale of the frame (`ope/split.h`); the `armed` parameter, without which the driver leaves the hardware alone |
+| `apply-slimbus-khaje.py` | SLIMbus message queues in LPASS memory (`bam_dma`, `qcom-ngd-ctrl`: `bam_remote_mem`, `slimbus_remote_mem`); the `armed` parameter, without which the controller's driver leaves the hardware alone; an unpowered controller or a message that times out ends in an error; a stream's channels are removed at the ADSP when it ends; adds `slim-enum.c` (`/sys/kernel/debug/slim-enum`, `slim-scan`) |
+| `apply-bt-sco-khaje.py` | Bluetooth SCO capture: AudioReach's SLIMbus source module, the `SLIMBUS_7_TX` back end, its 8 kHz mono link in `sc8280xp`, one-channel capture in `q6apm-dai`, the codec driver `wcn3988-sco.c` |
 | `apply-tlmm-khaje.py` | khaje's eGPIO bits in `pinctrl-sm6115`: a muxed gpio98-112 pad is given to the TLMM |
 
 ## Boot watchdog
@@ -140,6 +142,7 @@ stock DT (`live_fdt.dts`, read from a running stock system) shows to be differen
 | ADSP | `qcom,sm6115-adsp-pas` with APR (q6afe, q6asm, q6adm) | `qcom,khaje-adsp-pas`, started from the rootfs; GPR with q6apm and q6prm (AudioReach), `firmware-name` of the device's ADSP image | stock `remoteproc-adsp@ab00000` (`qcom,khaje-adsp-pas`): same interrupts and SMP2P bits, GPR on glink channel `adsp_apps`, audio PD `msm/adsp/audio_pd` (`adspua.jsn`), q6apm stream SID `0x1c1` (`msm-audio-ion`) |
 | LPASS LPI pins | on, clocks from q6afe | on, codec hardware vote from q6prm; SoundWire TX on gpio0-2, RX on gpio3-5 | stock `lpi_pinctrl@ac40000`: same 19 pins and slew registers, `func1`, 10 mA, slew rate 3 |
 | LPASS macros, SoundWire | not described | RX `0xa600000`, TX `0xa620000`, VA `0xa730000` macros; SoundWire v1.6.0 RX `0xa610000` (SPI 297), TX `0xa740000` (SPI 296, wake SPI 79), clock-gating control through the LPASS audio CSR and TCSR resets | stock `bolero-codec` (version 2.1, no WSA macro), `rx_swr_master`, `va_swr_master` (`qcom,swr-master-version = 0x1060000`, `qcom,swrm-hctl-reg` `0xa6a9098`, `0xa7ec100`) |
+| SLIMbus | not described | NGD `0xa5c0000` (SPI 283) with one satellite device, BAM `0xa584000` (SPI 284, EE 1 of 2, 31 pipes, RX pipe 3, TX pipe 4), 4 KiB of LPASS memory for each (`0xa66e000`, `0xa66f000`); the WCN3988's interface and generic device | stock `slim@a5c0000` (`qcom,slim-ngd-v1.5.0`), `bamdma@0xa584000`, `btfmslim-driver` (`slim217,221`; the chip enumerates as `217,220`) |
 | Audio codec, speaker | not described | WCD9370 on SoundWire (RX slave 4, TX slave 3), reset gpio92, L14 buck, L9 I/O; one-wire pulse amplifier on AUX, mode 4 on gpio107 | stock `wcd937x-codec` and its `tx_swr_ch_map`, `qcom,msm-spk-ext-pa` and the machine driver's `Ext_Spk_Switch` (four pulses), `qcom,wsa-max-devs = 0` |
 | PM6125 S6, S7 | not described | the camera PMIC's inputs at the stock 1.352 V and 2.04 V, always on | stock `pm8008-regulator` `vdd_l1_l2-supply`, `vdd_l7-supply` and their `qcom,init-voltage` |
 | Camera PMIC | not described | PM8008 at 0x08 on QUP SE2 (reset gpio26, interrupt gpio25), L2 1.2 V, L4 2.8 V, L7 1.8 V | stock `qcom,pm8008@8`, `@9` and the `cam_vdig`, `cam_vana`, `cam_vio` supplies of `qcom,cam-sensor0` |
@@ -287,6 +290,164 @@ Without `UHID` bluetoothd logs `input-hog profile accept failed` and the keyboar
 turns the play and pause buttons of a speaker or headset into key events through `/dev/uinput`
 (`INPUT_UINPUT`; without it `AVRCP: failed to init uinput`). `HIDRAW` stays off: neither path uses it.
 
+Headset microphones (HFP) do not work over HCI, only over SLIMbus (below): with every firmware and NVM setting tried,
+the controller passes no SCO over HCI. The host asks for the HCI data path (0) and the eSCO link comes up, but the controller sends no SCO
+packet and acknowledges none of those the host sends. In HCI local loopback it returns every ACL packet sent to
+it and no SCO packet, so neither the headset nor the audio stack is involved. Ubuntu's rampatch (`BTFM.CHE.2.1.3-00357`)
+reports an SCO MTU of 60:8 all the same; upstream linux-firmware's `qca/apbtfw11.tlv` of commit `8ee524354209`
+(`BTFM.CHE.2.1.5.c5-00060`) reports 0:8 and refuses the loopback command.
+
+The linux-firmware commit that enables SCO over UART on the WCN3991 (`3882702815e4`) changes NVM tags 44 and 154.
+Here tag 44 brings no SCO to HCI with the WCN3990's value (`crnv21.bin`), the first 50 bytes of the WCN3991's
+(the tag is 50 bytes long here, 64 there), or any single-bit flip of the default. The WCN3991's tag 154 was not
+tried: it is 252 bytes long, against 64 here, and laid out differently.
+
+Stock takes SCO over SLIMbus instead (`slim@a5c0000`, `btfmslim-driver`, backends `SLIM-DEV1-RX-7` and
+`SLIM-DEV1-TX-7`). The ADSP runs the SLIMbus QMI service (`0x301`). Mainline has the bus controller but no SLIMbus
+codec driver for the chip and no AudioReach SLIMbus module; `apply-bt-sco-khaje.py` adds both.
+
+### SLIMbus enumeration
+
+The ADSP is the bus manager: it owns the clocks, the pins and the data channels. The application processor is a
+satellite with a message queue in each direction. It asks the ADSP over QMI for the instance and for power, takes the
+ADSP's capability message as the sign that the bus runs, and asks for the logical address of a device by its
+enumeration address (manufacturer `0x217`, product `0x220`, device 0 interface, device 1 generic, instance 0). The
+stock device tree has product `0x221`, which the ADSP does not know.
+
+| Need | Source |
+|---|---|
+| Service | QMI `0x301` version 1 over QRTR (node 5) |
+| Start and restart of the ADSP | PDR `avs/audio` in `msm/adsp/audio_pd`, SSR notifier `lpass` |
+| Clocks, power domains, pins | none in the stock DT: the QMI power request, and the ADSP sets its own pins |
+| Message memory | 4 KiB of LPASS memory each for the BAM's FIFOs and the messages; the stock BAM has no SMMU stream |
+
+The stock driver asks for the addresses when a Bluetooth stream starts, with the chip powered and its firmware loaded,
+and retries for 100 ms; it sends no vendor command first.
+
+The chip's two devices are absent while Bluetooth is off and enumerate within a second of its power-on, with Ubuntu's
+rampatch, with nothing connected and without a vendor command. The ADSP gives them the logical addresses `0xce`
+(interface) and `0xcf` (generic) and keeps those after Bluetooth goes off. The registers start at offset `0x800`: the
+interface device reads `0x24` at `0x801` and `0x01` at `0x802`, the hardware revision registers of the downstream
+driver, and 0 at `0x001` and `0x002`. The ADSP puts clock and data on LPI gpio14 and gpio15
+(function 2) itself, as on the stock system.
+
+The chip answers registers only while it is awake, and the UART's in-band sleep (IBS) decides that. Two seconds after
+the last HCI traffic (`tx_idle_delay`) `hci_qca` lets it sleep; every register read then times out (-110), although the
+ADSP still gives its address. An HCI command wakes it for the next two seconds. `tx_ibs_state` in
+`/sys/kernel/debug/bluetooth/hci0/ibs/` is 2 while it is awake and 0 while it may sleep; a larger `tx_idle_delay` there
+(milliseconds) keeps it awake.
+
+The port registers (`0x800` and up) keep their values only while the bus runs: after the controller has powered down
+they read 0. Whoever sets up a port holds the controller's runtime PM reference, as `wcn3988-sco` does.
+
+The kernel's driver does not bind the controller by itself. `tf2-slimbus.service` of the rootfs arms it once the ADSP
+runs: it sets the parameter `armed`, binds `a5c0000.slim-ngd` and waits for the chip's devices in
+`/sys/bus/slimbus/devices`. Nothing depends on the unit. It does not arm when the ADSP does not run, and it is skipped
+while `/etc/tf2-slimbus-off` exists:
+
+```bash
+sudo touch /etc/tf2-slimbus-off && sudo reboot     # without the bus; remove the file and reboot to get it back
+```
+
+An armed bus is powered down while nobody captures: the controller suspends 100 ms after its last message, and the
+ADSP's capability message in the kernel log marks each start. Bluetooth may go off and on, also during a capture, and
+the ADSP or the chip may come late: the chip's addresses are asked for at every start of a stream. A reboot during a
+capture is safe as well. Going back without a reboot is not: unbinding either driver or stopping the ADSP while the
+controller is bound makes the drivers write registers that may have lost their power, so the unit has no stop command
+and a restart of it changes nothing.
+
+```bash
+echo 'module slimbus +p; module slim_qcom_ngd_ctrl +p' | sudo tee /proc/dynamic_debug/control   # raw messages
+sudo cat /sys/kernel/debug/slim-enum       # each read asks again
+```
+
+`slim-enum` prints one line for each of the two devices, `217:220:0:0` and `217:220:1:0`: the logical address and the
+hardware revision registers, or `not enumerated` when the ADSP does not know the address. The controller powers down
+soon after a message; `echo on` into `power/control` of `qcom,slim-ngd.1` keeps the bus running, which gives a device
+time to report itself. `/sys/kernel/debug/slim-scan` looks for devices at other addresses (`patch/slim-enum.c`):
+`echo ea 0x217 1 0 0xffff` asks for every product code, `echo la 0 0xef` asks every logical address for its device
+class, `echo rd 0xce 0x801` reads a register and `echo wr 0xce 0x850 3` writes one and reads it back; the results
+are in the kernel log.
+
+### Headset microphone for programs
+
+An ordinary user in `audio` and `bluetooth` records a connected headset: an SCO socket brings the link up on the chip's
+audio port (HCI data path 1), PCM 2 delivers the samples. No audio passes through the socket.
+
+| Requirement | Provided by |
+|---|---|
+| `BT_CODEC` accepted | the kernel (`apply-hci-qca.py`) and bluetoothd's option `--kernel=a6695ace-ee7f-4fb9-881a-5fac66c629af` (`bluetooth.service.d/tf2-offload-codecs.conf`), again after each power-on of Bluetooth |
+| SLIMbus controller | `tf2-slimbus.service` |
+| Capture route `MultiMedia3 Mixer SLIMBUS_7_TX` | on at boot (UCM boot sequence); alsactl's stored state wins, so a rootfs that stored it as off needs `amixer -c0 cset name='MultiMedia3 Mixer SLIMBUS_7_TX' 1` once |
+| Hands-free session with the headset (HFP service level connection), CVSD | a hands-free session, for example by the program itself or by PulseAudio (`module-bluez5-discover headset=native enable_msbc=false`, the card's profile left on `a2dp_sink`). Without a session the link comes up and the microphone stays silent; after mSBC was negotiated the headset refuses the link |
+
+Order of steps:
+
+1. Suspend playback to the headset (`pactl suspend-sink <bluez sink> 1`).
+2. `socket(AF_BLUETOOTH, SOCK_SEQPACKET, BTPROTO_SCO)`.
+3. `setsockopt(fd, SOL_BLUETOOTH (274), BT_CODEC (19), 01 02 00 00 00 00 01 00, 8)`: a `struct bt_codecs` with one
+   codec, id 2 (CVSD), company and vendor id 0, data path 1, no capabilities. Before `connect`.
+4. `connect` to the headset's address (about 0.1 s). Without a `bind` the first adapter is taken.
+5. Open `hw:0,2`: S16_LE, 8000 Hz, 1 channel, period 3360 frames (420 ms, the smallest), buffer 6720 to 26880 frames
+   (2 to 8 periods). The first period is there 0.5 s after the open. The link keeps the chip awake, so any time after
+   `connect` will do.
+6. Read, and watch the socket for `POLLHUP`: the headset or Bluetooth has ended the link, and the PCM goes on with zeros.
+7. At the end read one more period, which holds the last words. Close the PCM, then the socket.
+8. Wait half a second before the next `connect`. The kernel hands a link that is still closing to the new socket, and
+   it ends at once.
+
+PCM 2 has one user at a time (`EBUSY`). Within one link it can be closed and opened again without a pause.
+
+```python
+import socket, subprocess
+s = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_SEQPACKET, socket.BTPROTO_SCO)
+s.setsockopt(274, 19, bytes([1, 2, 0, 0, 0, 0, 1, 0]))
+s.connect(b'<address of the headset>')
+subprocess.run('arecord -D hw:0,2 -f S16_LE -r 8000 -c 1 -t raw -d 5 --period-size=3360 --buffer-size=26880 /dev/null'.split())
+s.close()
+```
+
+| Not available | Sign |
+|---|---|
+| Bus not armed (`/etc/tf2-slimbus-off`, no ADSP, another kernel) | no `/sys/bus/slimbus/devices/217:220:1:0`; setting the PCM's parameters fails with `ENODEV` |
+| Bluetooth off or absent | `setsockopt` fails with `EBADFD` |
+| Kernel or bluetoothd without the offload codecs | `setsockopt` fails with `EOPNOTSUPP` |
+| Headset away, or it refuses the link | `connect` fails; it takes up to 40 s without a send timeout (`SO_SNDTIMEO`) |
+| No link when the PCM opens | setting the PCM's parameters fails with `ETIMEDOUT` after 0.3 s, or zeros come if the chip happens to be awake |
+| Capture route off | setting the PCM's parameters fails with `EINVAL` |
+| No hands-free session | only zeros. A headset in a quiet room also sends zeros for seconds at a time |
+
+### Bluetooth SCO capture
+
+The samples come at 8,000 a second as soon as the graph runs, with zeros while there is no link or no sound: the bus and
+the DSP set the pace, not the chip. While the port gets a headset's microphone, the port's interrupt registers `0x836`
+and `0x870` read 0; `0x870` = 4 (port closed) goes with zeros.
+
+The smallest period comes from `q6apm-dai` (`CAPTURE_MIN_PERIOD_SIZE` 6144 bytes, rounded up to a multiple of 480
+frames). The constant also holds for PCM 1, for which PulseAudio would then pick shorter periods.
+
+A stream's channel has to be removed at the ADSP when the stream ends. Mainline's controller driver does not do that,
+and most of the later streams of a boot then stayed silent at the full sample rate; `apply-slimbus-khaje.py` adds the
+vendor's message.
+
+| Piece | This kernel | Stock |
+|---|---|---|
+| Chip | `wcn3988-sco`: TX port 0 on (`0x900` = 1, `0x9f0` = 3, `0x850` = 3), connected to channel 159, channel activated through the ADSP | `btfm_slim_slave.c`, the same registers and values |
+| SLIMbus channel | 159, 8 kHz, 16 bit | 159 (`0x9f`); playback 157 (`0x9d`) |
+| ADSP endpoint | `MODULE_ID_SLIMBUS_SOURCE` (`0x0700102a`), `PARAM_ID_SLIMBUS_CONFIG` device 0, channels `9f 80 80 80 80 80 80 80` | the same: `SLIM-DEV1` is `SLIMBUS_DEVICE_1` = 0 in stock's `agm`, which overrides the 1 in the ACDB (sub-graph `0xb0000015`) |
+| Start | channel active in `hw_params`, before the graph starts; graph stopped before the channel goes | port and channel, then graph |
+| Media format | 8000 Hz, 16 bit, 1 channel, fixed point, frame size factor 1 | the same (`SLIM-DEV1-TX-7` of the resource manager) |
+| Device sub-graph | SLIMbus source, logger | SLIMbus source, logger, splitter |
+| Stream sub-graph | logger, MFC, PCM converter, PCM encoder, shared memory | MFC, logger, soft pause, PCM converter, PCM encoder, logger, shared memory |
+
+The codec is a platform device and not a SLIMbus driver, so the card registers without the bus. Opening the PCM while
+the chip is not reachable fails with a message in the kernel log that names the missing part, and the speaker is not
+affected.
+
+The topology and the kernel go together: a kernel without `apply-bt-sco-khaje.py` rejects a topology that has the
+SLIMbus endpoint, and no sound card appears. This kernel takes the topology without it. Install the kernel first, then
+the topology, and go back in the other order.
+
 ## Wi-Fi
 
 The WCN3988's WLAN half sits behind the SoC's WCSS and runs ath10k_snoc (`qcom,wcn3990-wifi`). Its
@@ -352,7 +513,7 @@ accepts only the codec (DCODEC) one, the vote stock makes; it answers the core (
 | WCD9370 | board DTS, `wcd937x` | AUX output to the speaker amplifier, ADC1 on AMIC1 (stock `speaker-mic` path), mic biases at 1.8 V |
 | Speaker amplifier | board DTS, `aw8738` | four pulses on gpio107 when the AUX path powers up (stock mode), gpio107 low otherwise |
 | Sound card | board DTS, `sc8280xp` (`qcom,khaje-sndcard`) | links RX codec DMA 0 and TX codec DMA 3 to the codecs |
-| Topology | rootfs, `qcom/khaje/Toss-Front2-tplg.bin` | MultiMedia1 playback to RX codec DMA 0, MultiMedia2 capture from TX codec DMA 3 |
+| Topology | rootfs, `qcom/khaje/Toss-Front2-tplg.bin` | MultiMedia1 playback to RX codec DMA 0, MultiMedia2 capture from TX codec DMA 3, MultiMedia3 capture from SLIMbus 7 TX |
 | Routing | rootfs, UCM `conf.d/khaje/khaje.conf` | alsactl sets the mixer paths when the card appears |
 
 | Firmware | Location | Source |

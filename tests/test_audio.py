@@ -516,6 +516,8 @@ class RootfsAudio(unittest.TestCase):
         # the mixers the topology's routes create
         self.assertIn("cset \"name='RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia1' 1\"", fixed)
         self.assertIn("cset \"name='MultiMedia2 Mixer TX_CODEC_DMA_TX_3' 1\"", fixed)
+        # last: alsactl stops at a control that an older topology does not have
+        self.assertTrue(fixed.rstrip().endswith("cset \"name='MultiMedia3 Mixer SLIMBUS_7_TX' 1\""))
         # the speaker path reaches the WCD9370's AUX output, the microphone path starts at ADC1 (SWR_MIC0)
         # the class-H port goes with the LO port, as stock streams it
         for c in ("'RX INT2_1 MIX1 INP0' RX0", "'AUX_RDAC Switch' 1", "'LO Switch' 1", "'CLSH Switch' 1",

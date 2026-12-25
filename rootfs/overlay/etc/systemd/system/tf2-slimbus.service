@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: GPL-2.0-only
+[Unit]
+Description=Arm the SLIMbus controller, which carries a Bluetooth headset's microphone (skipped while /etc/tf2-slimbus-off exists)
+Documentation=file:/usr/local/sbin/tf2-slimbus
+# the ADSP manages the bus. Nothing is ordered after this unit or needs it
+After=tf2-adsp.service tf2-bluetooth.service
+ConditionPathExists=/sys/module/slim_qcom_ngd_ctrl/parameters/armed
+ConditionPathExists=!/etc/tf2-slimbus-off
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/tf2-slimbus
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target

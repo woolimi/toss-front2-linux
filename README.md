@@ -31,7 +31,7 @@ only through Qualcomm's emergency download mode (EDL). Everything here comes wit
 | GPU (Adreno 610, Mesa freedreno) | works | needs the device's own zap shader (firmware) |
 | USB: gadget on micro-USB, host with hub and Ethernet | works | the micro-USB cable decides: in, the device is a USB network adapter; out, the hub and the LAN port run |
 | Wi-Fi (WCN3988, ath10k) | works | needs the device's modem image, WLAN firmware and board data |
-| Bluetooth (WCN3988, hci_qca) | works | |
+| Bluetooth (WCN3988, hci_qca) | works | a headset's microphone is ALSA PCM 2, 8 kHz (`lts/README.md`); no playback over the hands-free link |
 | Speaker | works | needs the device's ADSP image; the amplifier has no gain control, keep the volume low |
 | Microphones | not yet | no microphone answers on the analogue or digital inputs; capture records only the ADC's noise |
 | USB audio devices | works | |

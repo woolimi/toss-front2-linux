@@ -66,12 +66,12 @@ into the image are under `rootfs/overlay/`.
   `tf2-adsp.service` starts the ADSP once the filesystem is mounted (`lts/README.md`; skipped on a DT
   without its AudioReach node), after which the sound card appears. The card's AudioReach topology,
   `/usr/lib/firmware/qcom/khaje/Toss-Front2-tplg.bin`, is built at image build time from
-  `topology/Toss-Front2.m4` with the audioreach-topology macros (`AUDIOREACH_TOPOLOGY_*` in `config.sh`,
+  `topology/Toss-Front2.m4` and its SLIMbus sub-graph with the audioreach-topology macros (`AUDIOREACH_TOPOLOGY_*` in `config.sh`,
   pinned by commit and sha256; m4 and alsatplg in the builder). The overlay's UCM profile
   (`/usr/share/alsa/ucm2/conf.d/khaje/khaje.conf`) holds the mixer routing as boot sequences, which
   alsactl applies when the card appears (alsa-utils' udev rule): PCM 0 plays to the speaker and PCM 1
   records ADC1 (AMIC1, the stock speaker-mic path; no microphone answers on this board) without further
-  setup, e.g.
+  setup, PCM 2 records a Bluetooth headset once its link is up (`lts/README.md`, Headset microphone for programs), e.g.
   `speaker-test -D plughw:0,0 -c 2 -t sine -f 1000 -l 1`. `ubuntu` is in `audio`. Without a sound server one program plays at a time.
   **Volume:** the speaker's control, `RX_RX2 Digital Volume`, reaches +40 dB, and the amplifier has no gain control. It starts at
   50 (-34 dB; 84 is 0 dB); keep it at 60 or lower.
@@ -102,6 +102,9 @@ into the image are under `rootfs/overlay/`.
   The kernel boots with `userspace`, which keeps the bootloader's frequency (the initramfs and rescue run
   at it). With `/etc/tf2-cpufreq-off` on this filesystem the unit is skipped; from rescue:
   `mkdir -p /mnt/r && mount $(tf2-root find) /mnt/r && touch /mnt/r/etc/tf2-cpufreq-off && umount /mnt/r`.
+- `tf2-slimbus.service`: arms the SLIMbus controller, over which a Bluetooth headset's microphone comes, once the ADSP
+  runs (`lts/README.md`). With `/etc/tf2-slimbus-off` on this filesystem the unit is skipped from the next boot on.
+  `bluetooth.service.d/tf2-offload-codecs.conf` lets SCO sockets choose the chip's audio port.
 - `/etc/systemd/system.conf.d/tf2-watchdog.conf`: `RebootWatchdogSec=30s`. systemd-shutdown leaves the
   hardware watchdog running into the kernel's restart (`watchdog.stop_on_reboot=0` on the command line),
   so a reboot that hangs with a CPU busy is reset after 30 s (the counter runs at full rate only while a

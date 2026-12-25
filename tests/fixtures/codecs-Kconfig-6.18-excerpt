@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Excerpt of sound/soc/codecs/Kconfig, Linux 6.18.69
+
+config SND_SOC_BT_SCO
+	tristate "Dummy BT SCO codec driver"
+
+config SND_SOC_CHV3_CODEC
+	tristate "Google Chameleon v3 codec driver"
+	help
+	  Enable support for the Google Chameleon v3 audio codec.
+	  This codec does not have a control interface, it always outputs
+	  8 channel S32_LE audio.
+

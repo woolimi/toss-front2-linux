@@ -18,6 +18,11 @@ sends some during its 100 ms boot after the power-on pulse) went to the H4 parse
 "Frame reassembly failed (-84)" on every power-up. qca_recv now drops data while the power-on
 sequence runs (flag QCA_POWERING_ON).
 
+Hands-free audio. The WCN3988 passes SCO audio through its SLIMbus port (HCI data path 1), not over HCI. The
+capability QCA_CAP_HFP_HW_OFFLOAD, which the driver has for other chips, gives hci0 a data path id, so the socket
+option BT_CODEC can ask for that path once the experimental feature "offload codecs" is on. Other SCO sockets
+keep path 0.
+
 Running it again changes nothing.
 """
 from tf2patch import edit, tree
@@ -78,4 +83,11 @@ edit(R + 'hci_qca.c', '''	case QCA_WCN7850:
 		clear_bit(QCA_POWERING_ON, &qca->flags);
 		break;
 ''', 'set_bit(QCA_POWERING_ON')
-print('hci_qca: hci_uart.qca_defer holds the binding back, power-on noise dropped')
+
+edit(R + 'hci_qca.c', '''static const struct qca_device_data qca_soc_data_wcn3988 __maybe_unused = {
+	.soc_type = QCA_WCN3988,
+''', '''static const struct qca_device_data qca_soc_data_wcn3988 __maybe_unused = {
+	.soc_type = QCA_WCN3988,
+	.capabilities = QCA_CAP_HFP_HW_OFFLOAD,	/* tf2: SCO audio on the SLIMbus port, data path 1 */
+''', 'SCO audio on the SLIMbus port')
+print('hci_qca: hci_uart.qca_defer holds the binding back, power-on noise dropped, SCO data path 1 for the WCN3988')
